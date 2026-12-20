@@ -33,7 +33,7 @@ export default function PrivacyPage() {
 
             <section>
                 <h2>4. Web配信に伴う情報</h2>
-                <p>モバイル版の配信にはVercelを利用しています。Webサイトへのアクセス時には、サービス提供・安全管理に必要な通信情報がVercel等により処理される場合があります。RadExam独自の広告、行動追跡、アクセス解析は現在使用していません。</p>
+                <p>モバイル版の配信にはGitHub Pagesを利用しています。Webサイトへのアクセス時には、サービス提供・安全管理に必要な通信情報が配信元のGitHubにより処理される場合があります。RadExam独自の広告、行動追跡、アクセス解析は現在使用していません。</p>
             </section>
 
             <section>
@@ -44,7 +44,7 @@ export default function PrivacyPage() {
 
             <section>
                 <h2>6. 外部サービス</h2>
-                <p>Google Drive、Microsoft OneDriveおよびVercelの利用には、それぞれの提供者が定めるプライバシーポリシーと利用条件も適用されます。</p>
+                <p>Google Drive、Microsoft OneDriveおよびGitHub Pagesの利用には、それぞれの提供者が定めるプライバシーポリシーと利用条件も適用されます。</p>
             </section>
 
             <section>

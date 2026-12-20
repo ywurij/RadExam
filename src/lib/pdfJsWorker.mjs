@@ -1,6 +1,6 @@
 export const pdfJsWorkerUrl = version => {
     const cacheKey = encodeURIComponent(String(version || 'current'));
-    return `/pdf.worker.min.mjs?v=${cacheKey}`;
+    return `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/pdf.worker.min.mjs?v=${cacheKey}`;
 };
 
 export const configurePdfJsWorker = pdfjs => {

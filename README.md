@@ -72,7 +72,11 @@ Installer版は通常のアプリとしてインストールされ、スター�
 
 モバイル版はPWA（プログレッシブWebアプリ：Webサイトをネイティブアプリのように使える技術）として、次のURLで配信しています。
 
-**[RadExam モバイル版を開く](https://rad-exam.vercel.app/)**
+**[RadExam モバイル版を開く（GitHub Pages）](https://ywurij.github.io/RadExam/)**
+
+旧Vercel版から移行する場合は、配信元ごとに端末内の保存領域が分かれます。移行前に旧版で `.radexam` を書き出し、新版をホーム画面に追加してから、新版内で復元してください。復元すると新版側のデータを置き換えます。問題・画像・解説・履歴の確認が済むまで旧版は削除しないでください。
+
+開発者向けの設定は[GitHub Pages 公開手順](docs/github-pages.md)を参照してください。
 
 - iPhone / iPad: Safariの共有メニューから「ホーム画面に追加」を選択
 - Android: Chromeのメニューから「アプリをインストール」または「ホーム画面に追加」を選択
@@ -108,6 +112,6 @@ Releaseに含まれる`SHA256SUMS.txt`は、ダウンロードした配布ファ
 
 RadExamのソースコードは[MIT License](LICENSE)で公開しています。依存パッケージや第三者が権利を持つ素材には、それぞれのライセンスが適用されます。利用者がアプリへ登録する試験問題、PDF、画像等の権利がMIT Licenseへ移ることはありません。
 
-- [プライバシーポリシー](https://rad-exam.vercel.app/privacy)
-- [利用規約](https://rad-exam.vercel.app/terms)
-- [お問い合わせ](https://rad-exam.vercel.app/contact)
+- [プライバシーポリシー](https://ywurij.github.io/RadExam/privacy/)
+- [利用規約](https://ywurij.github.io/RadExam/terms/)
+- [お問い合わせ](https://ywurij.github.io/RadExam/contact/)

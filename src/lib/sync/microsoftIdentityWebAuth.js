@@ -17,7 +17,8 @@ export const MICROSOFT_ONEDRIVE_SCOPES = Object.freeze([
 const TOKEN_EXPIRY_MARGIN_MS = 60_000;
 const REDIRECT_PENDING_STORAGE_KEY = 'radexam_microsoft_oauth_pending';
 const REDIRECT_PENDING_MAX_AGE_MS = 10 * 60_000;
-const MICROSOFT_CALLBACK_PATH = '/sync';
+const MICROSOFT_CALLBACK_PATH = process.env.NEXT_PUBLIC_BASE_PATH
+    ? `${process.env.NEXT_PUBLIC_BASE_PATH}/sync/` : '/sync';
 const PAGE_REDIRECT_SETTLE_MS = 300;
 
 const base64Url = bytes => {

@@ -13,10 +13,10 @@ const loadPdfDocument = async blob => {
         const bytes = new Uint8Array(await blob.arrayBuffer());
         return pdfjs.getDocument({
             data: bytes,
-            cMapUrl: '/cmaps/',
+            cMapUrl: `${process.env.NEXT_PUBLIC_BASE_PATH}/cmaps/`,
             cMapPacked: true,
-            standardFontDataUrl: '/standard_fonts/',
-            wasmUrl: '/'
+            standardFontDataUrl: `${process.env.NEXT_PUBLIC_BASE_PATH}/standard_fonts/`,
+            wasmUrl: `${process.env.NEXT_PUBLIC_BASE_PATH}/`
         }).promise;
     })();
     documentCache.set(blob, promise);

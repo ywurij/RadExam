@@ -1,7 +1,10 @@
+import { mobileBasePath } from './src/lib/mobileSite.mjs';
 import withPWAInit from "@ducanh2912/next-pwa";
 import path from "node:path";
 
 const appTarget = process.env.APP_TARGET === "mobile" ? "mobile" : "desktop";
+const pages = appTarget === 'mobile' && process.env.RADEXAM_PAGES === '1';
+const basePath = pages ? mobileBasePath : '';
 const targetModule = (desktopPath, mobilePath) => path.resolve(process.cwd(), appTarget === "mobile" ? mobilePath : desktopPath);
 
 const withPWA = withPWAInit({
@@ -45,8 +48,11 @@ const withPWA = withPWAInit({
 const nextConfig = {
   reactStrictMode: true,
   distDir: process.env.RADEXAM_NEXT_DIST_DIR || ".next",
-  output: appTarget === "desktop" ? "standalone" : undefined,
+  basePath,
+  trailingSlash: pages,
+  output: pages ? "export" : appTarget === "desktop" ? "standalone" : undefined,
   env: {
+    NEXT_PUBLIC_BASE_PATH: basePath,
     NEXT_PUBLIC_APP_TARGET: appTarget,
   },
   async headers() {
@@ -95,4 +101,6 @@ const nextConfig = {
   },
 };
 
-export default withPWA(nextConfig);
+export const securityHeaders = nextConfig.headers;
+if (pages) delete nextConfig.headers;
+export default pages ? nextConfig : withPWA(nextConfig);

@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import { QRCodeSVG } from 'qrcode.react';
+import { mobileSite } from '@/lib/mobileSite.mjs';
 import PdfClipper from '@/components/PdfClipper';
 import StructuredLegendEditor, { createStructuredLegendFromText } from '@/components/StructuredLegendEditor';
 import OptionFormatEditor from '@/components/OptionFormatEditor';
@@ -5304,6 +5306,13 @@ export default function AdminPage() {
                     boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
                     marginBottom: '1.5rem'
                 }}>
+                    <details style={{ marginBottom: '1.5rem' }}>
+                        <summary style={{ cursor: 'pointer' }}>モバイル版をインストール</summary>
+                        <p>スマートフォンで読み取り、iPhone・iPadはSafariの共有メニュー、AndroidはChromeのメニューから「ホーム画面に追加」を選びます。</p>
+                        <QRCodeSVG value={mobileSite} size={176} marginSize={4} title="RadExam モバイル版の配信URL" />
+                        <p style={{ overflowWrap: 'anywhere', userSelect: 'text' }}>{mobileSite}</p>
+                        <p>旧版をご利用の場合は、移行前に旧版からバックアップを書き出してください。新しい配信先にデータは自動移行されません。</p>
+                    </details>
                     <CloudSyncPage embedded />
                 </div>
             )}

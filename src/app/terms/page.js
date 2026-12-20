@@ -20,7 +20,7 @@ export default function TermsPage() {
             <section>
                 <h2>2. 登録データと権利</h2>
                 <p>利用者は、試験問題、PDF、画像、解説その他の登録データについて、利用・複製・クラウド保存に必要な権利または許可を有する範囲で利用してください。</p>
-                <p>本アプリは、各学会、試験実施団体、Google、MicrosoftまたはVercelの公式アプリではありません。</p>
+                <p>本アプリは、各学会、試験実施団体、Google、Microsoft、GitHubの公式アプリではありません。</p>
             </section>
 
             <section>
