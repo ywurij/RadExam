@@ -38,6 +38,12 @@ jobs:
           test -n "$NEXT_PUBLIC_GOOGLE_CLIENT_ID" || { echo "::error::Missing Google web client ID"; exit 1; }
           test -n "$NEXT_PUBLIC_MICROSOFT_CLIENT_ID" || { echo "::error::Missing Microsoft SPA client ID"; exit 1; }
           npm run build:pages
+      - name: Include standalone device test outside the PWA precache
+        working-directory: labs/direct
+        run: |
+          npm ci --ignore-scripts
+          npm test
+          npm run phone -- --pages
       - uses: actions/upload-pages-artifact@v4
         with:
           path: out

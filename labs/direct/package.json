@@ -1,0 +1,16 @@
+{
+  "name": "radexam-direct-lab",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "jsqr": "^1.4.0",
+    "playwright-core": "^1.57.0"
+  },
+  "scripts": {
+    "start": "electron main.cjs",
+    "test": "node --test signal.test.mjs",
+    "phone": "node prepare-phone.mjs",
+    "chrome": "node smoke.mjs --tap",
+    "webkit": "node smoke.mjs --webkit --tap"
+  }
+}
