@@ -6,16 +6,19 @@
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
 <title>RadExam • 直接通信テスト</title>
-<link rel="stylesheet" href="lab.css">
+<link rel="stylesheet" href="lab.css?v=3">
 <main>
 <small>RadExam　 /　 通信テスト</small>
 <h1>Macと接続する</h1>
 <p>同じWi-Fiで、自分のMacに表示したQRコードだけを撮影してください。画像はこの端末内で読み取ります。</p>
 <p>試験用データを64 MiBずつ送受信します。問題や学習履歴は使いません。</p>
-<label>① QRコードを撮影<input type="file" accept="image/*" capture="environment"></label>
+<button id="scan" type="button">① カメラで読み取る</button>
+<video hidden playsinline muted autoplay></video>
+<p id="hint" role="status">ボタンを押し、MacのQR全体を中央に映してください。</p>
+<label>写真を撮って読み取る<input type="file" accept="image/*" capture="environment"></label>
 <a hidden target="_blank" rel="noopener noreferrer" id="reply">② 接続する</a>
 <p>接続後、新しいタブに「接続情報を受信しました」と出たら、この画面に戻ります。両方の画面に「PASS」と出るまで画面を開いてください。</p>
 <pre id="status" role="status">撮影待ち</pre>
 <a href="./">最初からやり直す</a>
 </main>
-<script src="jsQR.js"></script><script src="address.js"></script><script src="peer-v2.js"></script></html>
+<script src="jsQR.js"></script><script src="address.js"></script><script src="scan.js"></script><script src="peer-v3.js"></script></html>

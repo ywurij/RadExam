@@ -39,8 +39,9 @@ app.whenReady().then(async () => {
             line => line + '\r\n' + line.replace(/[\w-]+\.local/,ip));
         session.publish(value);
         const tap = process.env.LAB_TAP === '1';
-        const payload = tap ? ':' + require('node:zlib').deflateSync(JSON.stringify(value)).toString('base64url') : '';
-        return renderToStaticMarkup(createElement(QRCodeSVG,{xmlns:'http://www.w3.org/2000/svg',value:session.qr+payload,size:tap ? 510 : 360,marginSize:4,level:'M'}));
+        const compact = tap && require('./compact.cjs')(value.sdp,ip);
+        const payload = tap ? ':' + (compact || require('node:zlib').deflateSync(JSON.stringify(value)).toString('base64url')) : '';
+        return renderToStaticMarkup(createElement(QRCodeSVG,{xmlns:'http://www.w3.org/2000/svg',value:session.qr+payload,size:tap ? 520 : 360,marginSize:5,level:compact ? 'Q' : 'M'}));
     });
     ipcMain.handle('answer',()=>session.answer);
     ipcMain.on('qr-visible', () => console.log('QR表示中（接続期限は起動から3分です）'));

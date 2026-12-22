@@ -31,8 +31,8 @@ try {
     phone.on('console',m=>console.log(m.text().slice(0,220)));
     await phone.route('https://radexam.test/**',route=>{
         const name = new URL(route.request().url()).pathname.slice(1);
-        if(!['phone.html','jsQR.js','peer-v2.js','address.js','lab.css'].includes(name)) return route.abort();
-        const path = name==='jsQR.js' ? require.resolve('jsqr') : ({'address.js':'address.cjs','peer-v2.js':'peer.js'}[name] || name);
+        if(!['phone.html','jsQR.js','peer-v3.js','address.js','scan.js','lab.css'].includes(name)) return route.abort();
+        const path = name==='jsQR.js' ? require.resolve('jsqr') : ({'address.js':'address.cjs','peer-v3.js':'peer.js'}[name] || name);
         const body = tap && name==='phone.html' ? readFileSync(path,'utf8').replace('connect-src http:',"connect-src 'none'") : readFileSync(path);
         return route.fulfill({body,
             contentType:name.endsWith('.css')?'text/css':name.endsWith('.js')?'application/javascript':'text/html'});
@@ -50,7 +50,30 @@ try {
         catch(e) {return e.message;}
     });
     console.log('Mock LAN (no network)',result,intercepted);
-    await phone.locator('input').setInputFiles({name:'qr.png',mimeType:'image/png',buffer:image});
+    if (process.argv.includes('--camera')) {
+        // Synthetic camera stream with a rotated, slightly blurred QR and a wide background.
+        await phone.evaluate(async bytes => {
+            const img = await createImageBitmap(new Blob([bytes],{type:'image/png'}));
+            const canvas = document.createElement('canvas');
+            canvas.width = 1280;
+            canvas.height = 720;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#bdbdbd';
+            ctx.fillRect(0,0,1280,720);
+            ctx.translate(650,370);
+            ctx.rotate(0.14);
+            ctx.filter = 'blur(1px)';
+            ctx.drawImage(img,-190,-190,380,380);
+            const stream = canvas.captureStream(10);
+            navigator.mediaDevices.getUserMedia = async () => {
+                setInterval(()=>stream.getVideoTracks()[0]?.requestFrame(),100);
+                return stream;
+            };
+        },new Uint8Array(image));
+        await phone.locator('#scan').click();
+    } else {
+        await phone.locator('input').setInputFiles({name:'qr.png',mimeType:'image/png',buffer:image});
+    }
     if (tap) {
         await phone.getByText(/接続をタップ|ERROR/).waitFor({timeout:18000});
         if (await phone.locator('#reply').isVisible()) {

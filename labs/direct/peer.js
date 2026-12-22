@@ -1,10 +1,11 @@
-/* global jsQR, isLabAddress */
+/* global readQr, isLabAddress */
 const statusBox = document.querySelector('#status');
 const desktop = !!window.lab;
 const pc = new RTCPeerConnection({ iceServers: [] });
 const log = line => { statusBox.textContent += '\n' + line; };
 const fail = error => {
     log('ERROR ' + error.message);
+    if (!desktop) document.querySelector('#hint').textContent = '接続準備エラー ' + error.message;
     pc.close();
 };
 pc.oniceconnectionstatechange = () => log('ICE ' + pc.iceConnectionState);
@@ -100,22 +101,24 @@ async function startDesktop() {
     throw Error('期限切れ');
 }
 
-async function connect(file) {
-    if (!window.isSecureContext) throw Error('HTTPS が必要です');
-    const img = new Image();
-    img.src = URL.createObjectURL(file);
-    await img.decode();
-    URL.revokeObjectURL(img.src);
-    const canvas = document.createElement('canvas');
-    const scale = Math.min(1,1800/Math.max(img.width,img.height));
-    canvas.width = img.width*scale;
-    canvas.height = img.height*scale;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(img,0,0,canvas.width,canvas.height);
-    const pixels = ctx.getImageData(0,0,canvas.width,canvas.height);
-    const code = jsQR(pixels.data,pixels.width,pixels.height)?.data || '';
+function restoreOffer(packed, host, decode) {
+    const match = /^D3\.(\d{1,5})\.([a-zA-Z0-9+/]{4,256})\.([a-zA-Z0-9+/]{22,256})\.([\w-]{43})$/.exec(packed);
+    if (!match || +match[1] > 65535 || +match[1] < 1) throw Error('接続用QRが不正です');
+    const [,port,ufrag,password,hash] = match;
+    const fingerprint = Array.from(decode(hash),x=>x.toString(16).padStart(2,'0')).join(':').toUpperCase();
+    const sdp = [
+        'v=0','o=- 1 1 IN IP4 127.0.0.1','s=-','t=0 0','a=group:BUNDLE 0',
+        'm=application 9 UDP/DTLS/SCTP webrtc-datachannel','c=IN IP4 0.0.0.0',
+        'a=ice-ufrag:'+ufrag,'a=ice-pwd:'+password,'a=fingerprint:sha-256 '+fingerprint,
+        'a=setup:actpass','a=mid:0','a=sctp-port:5000',
+        'a=candidate:1 1 udp 2122260223 '+host+' '+port+' typ host','a=end-of-candidates',''
+    ].join('\r\n');
+    return {type:'offer',sdp};
+}
+
+async function connect(code) {
     log('QR文字数 ' + code.length);
-    const match = /^radexam-lab:1:([0-9.]+):(\d{1,5}):([A-Za-z0-9_-]{43})(?::([A-Za-z0-9_-]{1,2000}))?$/.exec(code);
+    const match = /^radexam-lab:1:([0-9.]+):(\d{1,5}):([A-Za-z0-9_-]{43})(?::([A-Za-z0-9_+./-]{1,2000}))?$/.exec(code);
     if(!match) throw Error('QRを認識できません。再読み込みして再撮影してください');
     const [,host,port,secret,packed] = match;
     const published = location.hostname === 'ywurij.github.io';
@@ -136,7 +139,9 @@ async function connect(file) {
         return res;
     };
     let offer;
-    if (packed) {
+    if (packed?.startsWith('D3.')) {
+        offer = new TextEncoder().encode(JSON.stringify(restoreOffer(packed,host,decode)));
+    } else if (packed) {
         const stream = new Blob([decode(packed)]).stream().pipeThrough(new DecompressionStream('deflate'));
         offer = await new Response(stream).arrayBuffer();
     } else {
@@ -163,6 +168,7 @@ async function connect(file) {
         link.href = new URL('/reply/'+payload,base);
         link.textContent = '② 接続する（' + host + '）';
         link.hidden = false;
+        document.querySelector('#hint').textContent = '読み取り成功。MacのIPを確認して接続してください。';
         log('接続をタップしてください');
         return;
     }
@@ -171,8 +177,4 @@ async function connect(file) {
 }
 
 if(desktop) startDesktop().catch(fail);
-else document.querySelector('input').onchange = e => {
-    if (!e.target.files.length) return;
-    e.target.disabled=true;
-    connect(e.target.files[0]).catch(fail);
-};
+else readQr(code => connect(code).catch(fail));
