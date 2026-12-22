@@ -8,15 +8,21 @@ app.whenReady().then(async () => {
     if (process.argv.includes('--lan-test')) {
         const ips = [...new Set(addresses())];
         if (!ips.length) {
-            dialog.showErrorBox('Wi-Fiを確認してください','プライベートIPv4がありません。Macとスマートフォンを同じ家庭用Wi-Fiにつないで再起動してください。');
+            const reason = '対応するIPv4アドレスがありません。Macとスマートフォンを同じ家庭用Wi-Fiにつないで再起動してください。';
+            console.error(reason);
+            dialog.showErrorBox('Wi-Fiを確認してください',reason);
             return app.quit();
         }
-        const { response } = await dialog.showMessageBox({
+        const { response } = ips.length === 1 ? { response: 0 } : await dialog.showMessageBox({
             message:'同じWi-Fiの端末から接続するMacのIPを選択',
             detail:'信頼できるWi-Fiでのみ使用してください。3分間、または1台の応答を受け取るまで接続を待ちます。',
             buttons:[...ips,'キャンセル'],cancelId:ips.length,
         });
-        if(!ips[response]) return app.quit();
+        if (!ips[response]) {
+            console.log('接続をキャンセルしました。');
+            return app.quit();
+        }
+        console.log('接続用IP:', ips[response]);
         process.env.LAB_IP = ips[response];
     }
     const session = await signal(process.env.LAB_IP || '127.0.0.1', process.env.LAB_ORIGIN || 'https://radexam.test');
@@ -37,6 +43,12 @@ app.whenReady().then(async () => {
         return renderToStaticMarkup(createElement(QRCodeSVG,{xmlns:'http://www.w3.org/2000/svg',value:session.qr+payload,size:tap ? 510 : 360,marginSize:4,level:'M'}));
     });
     ipcMain.handle('answer',()=>session.answer);
+    ipcMain.on('qr-visible', () => console.log('QR表示中（接続期限は起動から3分です）'));
+    win.webContents.on('did-fail-load', (_event, code) => console.error('画面読み込み失敗:',code));
     await win.loadFile(path.join(__dirname,'desktop.html'));
+    if (process.argv.includes('--lan-test')) {
+        win.show();
+        win.focus();
+    }
 }).catch(e=>{ console.error(e);app.exit(1); });
 app.on('window-all-closed',()=>app.quit());

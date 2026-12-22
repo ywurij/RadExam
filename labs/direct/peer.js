@@ -1,4 +1,4 @@
-/* global jsQR */
+/* global jsQR, isLabAddress */
 const statusBox = document.querySelector('#status');
 const desktop = !!window.lab;
 const pc = new RTCPeerConnection({ iceServers: [] });
@@ -84,8 +84,10 @@ async function startDesktop() {
     const svg = await window.lab.publish(await description());
     const img = document.querySelector('#qr');
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    await img.decode();
     img.hidden = false;
     log('QR表示中');
+    window.lab.visible();
     for(let i=0;i<900;i++) {
         const answer = await window.lab.answer();
         if(answer) {
@@ -119,7 +121,7 @@ async function connect(file) {
     const published = location.hostname === 'ywurij.github.io';
     if (published && (!packed || host === '127.0.0.1')) throw Error('Macの実機試験用QRを撮影してください');
     const base = new URL('http://' + host + ':' + port);
-    if(base.hostname !== host || !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.0\.0\.1$)/.test(host)) throw Error('対象外のIP');
+    if (base.hostname !== host || (!isLabAddress(host) && host !== '127.0.0.1')) throw Error('対象外のIP');
     log('QR読取成功');
     const decode = value=>Uint8Array.from(atob(value.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
     const raw = decode(secret);

@@ -31,8 +31,8 @@ try {
     phone.on('console',m=>console.log(m.text().slice(0,220)));
     await phone.route('https://radexam.test/**',route=>{
         const name = new URL(route.request().url()).pathname.slice(1);
-        if(!['phone.html','jsQR.js','peer.js','lab.css'].includes(name)) return route.abort();
-        const path = name==='jsQR.js' ? require.resolve('jsqr') : name;
+        if(!['phone.html','jsQR.js','peer-v2.js','address.js','lab.css'].includes(name)) return route.abort();
+        const path = name==='jsQR.js' ? require.resolve('jsqr') : ({'address.js':'address.cjs','peer-v2.js':'peer.js'}[name] || name);
         const body = tap && name==='phone.html' ? readFileSync(path,'utf8').replace('connect-src http:',"connect-src 'none'") : readFileSync(path);
         return route.fulfill({body,
             contentType:name.endsWith('.css')?'text/css':name.endsWith('.js')?'application/javascript':'text/html'});

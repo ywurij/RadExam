@@ -1,3 +1,4 @@
+import isLabAddress from './address.cjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {signal} from './signal.mjs';
@@ -20,4 +21,13 @@ test('restrict the temporary listener and reject forged replies', async t=>{
     assert.equal((await fetch(base+'/reply/invalid')).status,400);
     assert.equal((await fetch(base+'/answer',{headers,method:'POST',body:'x'.repeat(66000)})).status,413);
     assert.equal(lab.answer,undefined);
+});
+
+test('shared Wi-Fi addresses stay within 100.64.0.0/10', () => {
+    for (const ip of ['100.64.0.1', '100.127.255.254', '10.1.1.2', '192.168.1.2', '172.31.1.1']) {
+        assert.equal(isLabAddress(ip), true, ip);
+    }
+    for (const ip of ['100.63.255.255','100.128.0.0','100.64.1.256','100.064.1.1','127.0.0.1','8.8.8.8','localhost']) {
+        assert.equal(isLabAddress(ip), false, ip);
+    }
 });

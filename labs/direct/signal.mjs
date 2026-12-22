@@ -1,13 +1,14 @@
+import isLabAddress from './address.cjs';
 import { createServer } from 'node:http';
 import { randomBytes, createDecipheriv, createCipheriv } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import { once } from 'node:events';
 
 export const addresses = () => Object.values(networkInterfaces()).flat()
-    .map(n => n.address).filter(a => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a));
+    .map(n => n.address).filter(isLabAddress);
 
 export async function signal(host, origin, ttl = 180000) {
-    if (host !== '127.0.0.1' && !addresses().includes(host)) throw Error('Use an assigned private IPv4 address');
+    if (host !== '127.0.0.1' && !addresses().includes(host)) throw Error('Use an supported local IPv4 address');
     if (new URL(origin).origin !== origin || !origin.startsWith('https://')) throw Error('HTTPS origin required');
     const key = randomBytes(32);
     let offer, answer;
