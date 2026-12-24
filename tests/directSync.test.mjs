@@ -54,3 +54,25 @@ test('authenticated file rejects a wrong password, modified bytes and altered re
     msg.changes[0][1].name='altered';
     await assert.rejects(inspect(await snapshot(empty),msg,b));
 });
+
+test('own request and reply show the right receiving device',async()=>{
+    const local=await snapshot(sample());
+    const request=packet(local,a,null);
+    await assert.rejects(inspect(local,request,a),/相手の端末/);
+    await assert.rejects(inspect(local,packet(local,b,a,{},request.id),b),/依頼元/);
+});
+
+test('text-only share keeps encrypted bytes intact across blocks and reads back',async()=>{
+    const {textFile,unpackFile}=await import('../src/lib/direct/share.mjs');
+    const password='phase4-test-only';
+    const message=packet(await snapshot(sample('解説'.repeat(23000))),a,null);
+    const binary=new File([await seal(message,password)],'RadExam-request-123.radexamsync');
+    const text=await textFile(binary);
+    assert.equal(text.type,'text/plain');
+    assert.ok(text.name.endsWith('.txt'));
+    assert.equal((await text.text()).includes('解説'),false);
+    assert.deepEqual(await (await unpackFile(text)).arrayBuffer(),await binary.arrayBuffer());
+    assert.deepEqual(await openPacket(text,password),message);
+    await assert.rejects(openPacket(text.slice(0,-12),password));
+    await assert.rejects(openPacket(text,password+'!'));
+});

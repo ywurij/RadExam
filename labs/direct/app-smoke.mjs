@@ -42,6 +42,15 @@ try{
             });
             await page.addInitScript(()=>{window.radexamDirect={signal:window.bridge};});
         }
+        if (!desktop && process.argv.includes('--text-share')) {
+            await page.addInitScript(()=>{
+                navigator.canShare=({files})=>files[0].type==='text/plain' && files[0].name.endsWith('.txt');
+                navigator.share=async({files})=>{
+                    if (!navigator.userActivation.isActive) throw Error('No user activation');
+                    window.sharedFile={name:files[0].name,text:await files[0].text()};
+                };
+            });
+        }
         await page.goto('https://test.invalid'+(desktop?'/sync':'/RadExam/sync/'));
         await page.getByText('ファイル共有',{exact:true}).click();
         await page.locator('input[autocomplete=off][type=password]').first().fill('only-for-this-test');
@@ -65,6 +74,16 @@ try{
     },write);
     await db(a,'exam');await db(b,'progress');
     async function send(from,to,button){
+        if(from===b && process.argv.includes('--text-share')){
+            await from.getByText('共有する',{exact:true}).click();
+            await from.waitForFunction(()=>window.sharedFile);
+            const {name,text}=await from.evaluate(()=>window.sharedFile);
+            assert.ok(name.endsWith('.txt'));
+            await to.locator('label').filter({hasText:'依頼・返信ファイル'}).locator('input').setInputFiles({name,mimeType:'text/plain',buffer:Buffer.from(text)});
+            await to.getByText(button,{exact:true}).click();
+            console.log('PASS text-only Web Share mock');
+            return;
+        }
         const event=from.waitForEvent('download');
         await from.getByText('保存する',{exact:true}).first().click();
         const downloaded=await event;

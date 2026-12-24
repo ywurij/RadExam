@@ -395,6 +395,7 @@ app.whenReady().then(async () => {
     appPath: app.getAppPath(),
     isPackaged: app.isPackaged,
   });
+  if (process.platform === 'darwin') require('./direct/share.cjs')(require('electron'), ensureMainWindowSender);
   const stopDirect = require('./direct/ipc.cjs')(ipcMain, ensureMainWindowSender);
   app.on('before-quit', stopDirect);
   app.on('web-contents-created', (_, contents) => {

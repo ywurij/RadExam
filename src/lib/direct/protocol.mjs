@@ -1,3 +1,4 @@
+import { unpackFile } from './share.mjs';
 import { encryptBackupBlob, decryptBackupBlob } from '../backupEncryption.mjs';
 
 export const limit = 256 * 1024 * 1024;
@@ -46,7 +47,7 @@ export async function seal(message, password) {
 
 export async function openPacket(blob,password) {
     if (blob.size>limit) invalid();
-    const plain = await decryptBackupBlob(blob,password);
+    const plain = await decryptBackupBlob(await unpackFile(blob),password);
     return JSON.parse(await plain.text(), (key,value)=>{
         if (key && !safe(key)) invalid();
         return value;
@@ -55,7 +56,11 @@ export async function openPacket(blob,password) {
 
 export async function inspect(local, message, device, pending) {
     const {format,id,from,to,replyTo,hashes,base,changes}=message;
-    if (format!=='radexam-sync-1'||!uuid(id)||!uuid(from)||from===device||
+    if (format==='radexam-sync-1' && from===device) {
+        throw Error(replyTo ? 'この端末で作った返信です。依頼元の端末で読み込んでください。' :
+            'この端末で作った依頼です。相手の端末に送って読み込み、こちらでは届いた返信を選んでください。');
+    }
+    if (format!=='radexam-sync-1'||!uuid(id)||!uuid(from)||
         !object(hashes)||!object(base)||!Array.isArray(changes)||changes.length>200000) invalid();
     if (to!==null && to!==device) throw Error('別の端末宛てです。');
     if (replyTo!==null && (!uuid(replyTo)||to!==device||pending?.id!==replyTo||

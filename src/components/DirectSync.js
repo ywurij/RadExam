@@ -1,6 +1,7 @@
 'use client';
 
 import {useState,useEffect,useRef} from 'react';
+import { textFile, textLimit } from '@/lib/direct/share.mjs';
 import Image from 'next/image';
 import {QRCodeSVG} from 'qrcode.react';
 import {isMobileTarget} from '@/lib/appTarget';
@@ -29,6 +30,29 @@ function Conflict({item,entry,choose,choice}){
 }
 function Download({file,report}){
     const anchor=useRef(null);
+    const [shared,setShared]=useState(null);
+    const [hint,setHint]=useState('共有の準備中…');
+    const native=Boolean(window.radexamDirect?.share);
+    useEffect(()=>{
+        if(native) return;
+        let active=true;
+        async function prepare(){
+            if(!navigator.share || !navigator.canShare) throw Error('この環境では保存してから共有してください。');
+            if(navigator.canShare({files:[file]})){
+                setShared(file);
+                setHint('');
+                return;
+            }
+            if(file.size>textLimit) throw Error('32 MiBを超えるため保存してから共有してください。');
+            const text=await textFile(file);
+            if(!active) return;
+            if(!navigator.canShare({files:[text]})) throw Error('この環境では保存してから共有してください。');
+            setShared(text);
+            setHint('共有時は暗号化された .txt を送ります。受信側では最新版の直接同期で読み込んでください。');
+        }
+        prepare().catch(e=>{if(active)setHint(e.message);});
+        return ()=>{active=false;};
+    },[file,native]);
     useEffect(()=>{
         const href=URL.createObjectURL(file);
         anchor.current.href=href;
@@ -36,12 +60,23 @@ function Download({file,report}){
     },[file]);
     return <div>
         <p>{file.name}（{Math.ceil(file.size/1024)} KB）</p>
-        <button type="button" onClick={async()=>{
+        {!native && <p role="status">{hint}</p>}
+        <button type="button" disabled={!native && !shared} onClick={async()=>{
             try{
-                if(!navigator.canShare?.({files:[file]})) throw Error();
-                await navigator.share({files:[file]});
-            }catch(e){if(e.name!=='AbortError')report('保存後にFinderやファイルアプリから共有してください。');}
-        }}>共有する</button>
+                if(window.radexamDirect?.share){
+                    await window.radexamDirect.share(file.name,await file.arrayBuffer());
+                    report('共有メニューでAirDropを選択してください。表示されない場合は保存してFinderから共有してください。');
+                    return;
+                }
+                await navigator.share({files:[shared]});
+                setHint('共有操作が終わりました。相手の端末で受信を確認してください。');
+            }catch(e){
+                const message=e.name==='AbortError'?'共有をキャンセルしました。':
+                    '共有できませんでした（'+e.name+'）。保存後にファイルアプリから送ってください。';
+                if(native)report(message);
+                else setHint(message);
+            }
+        }}>{window.radexamDirect?.share?'共有する（AirDropなど）':'共有する'}</button>
         <a download={file.name} ref={anchor}>保存する</a>
     </div>;
 }
@@ -138,7 +173,8 @@ export default function DirectSync(){
             <button type="button" disabled={password.length<12} onClick={()=>run(async()=>{
                 setOutput(null);await deliver(await request(target,password),false);
             })}>依頼ファイルを作成</button>
-            {output && <Download file={output} report={setNotice}/>}
+            {output && <Download key={output.name} file={output} report={setNotice}/>}
+            <p>ファイル選択は受信用です。依頼は相手の端末で、返信は依頼を作った端末で読み込みます。</p>
             <label>依頼・返信ファイルを読み込む
                 <input type="file" disabled={password.length<12} onChange={e=>{
                     const input=e.target,file=input.files[0];
