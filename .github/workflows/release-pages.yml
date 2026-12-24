@@ -2,7 +2,6 @@ name: Publish mobile PWA
 
 on:
   push:
-    branches: [main]
     tags: ["v*.*.*"]
   workflow_dispatch:
 
@@ -15,7 +14,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'ywurij/RadExam' && (github.ref != 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Publish Phase 4 mobile file sharing fix')
+    if: github.repository == 'ywurij/RadExam'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
