@@ -152,7 +152,7 @@ export default function DataTransferPage() {
                 <div>
                     <span className={styles.eyebrow}>DATA MANAGEMENT</span>
                     <h1>データ管理</h1>
-                    <p>クラウドを使った端末間共有と、緊急復旧用のRadExamバックアップを管理します。</p>
+                    <p>QRコード・ファイル・クラウドでの同期と、バックアップを管理します。</p>
                 </div>
             </header>
 

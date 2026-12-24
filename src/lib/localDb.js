@@ -706,12 +706,14 @@ export const clearAllLocalAppData = async () => {
     writeLocalResumableSessions([]);
     for (const key of [
         LEGACY_RESUMABLE_SESSION_KEY,
+        'radexam.direct.id',
         'radexam_last_settings',
         'radexam_exam_order',
         'radexam_search_history',
     ]) {
         globalThis.localStorage?.removeItem(key);
     }
+    await localforage.createInstance({name:'RadExamDirect',storeName:'peers'}).clear();
     await disconnectLocalSyncJournal({ discardPending: true });
 };
 
@@ -1824,4 +1826,60 @@ export const importLocalData = async (jsonData, strategy = 'overwrite', { includ
     ]);
     writeLocalResumableSessions(sessions);
     await markSyncReconciliationSafely('manual-backup-import');
+};
+
+// Direct sync writes only affected keys. Never run the destructive backup restore.
+export const prepareDirectData = data => {
+    validateBackupData(data);
+    const exams = Object.fromEntries(Object.entries(data.exams).map(([key, exam]) => [
+        key, rebuildExamMetadata({...exam, questions: exam.questions.map(sanitizeQuestionRichText)}),
+    ]));
+    if (findMissingBackupImageKeys(exams,data.images).length) throw Error('画像が不足しています。全件で再送してください。');
+    return {...data, exams, images:Object.fromEntries(collectReferencedImageKeys(exams).map(key=>[key,data.images[key]]))};
+};
+
+export const commitDirectData = async (before, after) => {
+    const changed = type => Object.entries(after[type]).filter(([key,v]) =>
+        JSON.stringify(before[type][key]) !== JSON.stringify(v));
+    const exams = changed('exams'), progress = changed('progress');
+    const images = changed('images').map(([key,value])=>[key,dataUrlToBlob(value)]);
+    const sessionsChanged = JSON.stringify(before.sessions)!==JSON.stringify(after.sessions);
+    await Promise.all([examsStore.ready(),progressStore.ready(),imageStore.ready()]);
+    const db = await new Promise((resolve,reject)=>{
+        const open = indexedDB.open('RadTestLocal');
+        open.onerror=()=>reject(open.error);
+        open.onsuccess=()=>resolve(open.result);
+    });
+    try {
+        await new Promise((resolve,reject)=>{
+            const tx=db.transaction(['custom_exams','user_progress','exam_images'],'readwrite');
+            tx.oncomplete=resolve;
+            tx.onabort=()=>reject(tx.error || Error('同期中にデータが変更されました。再度お試しください。'));
+            if (JSON.stringify(getLocalResumableSessions())!==JSON.stringify(before.sessions)) {
+                tx.abort();
+                return;
+            }
+            for (const [name,entries,original] of [
+                ['custom_exams',exams,before.exams],['user_progress',progress,before.progress],
+            ]) {
+                const store=tx.objectStore(name);
+                for (const [key,value] of entries) {
+                    const check=store.get(key);
+                    check.onsuccess=()=>{
+                        if (JSON.stringify(check.result)!==JSON.stringify(original[key])) tx.abort();
+                        else store.put(value,key);
+                    };
+                }
+            }
+            for (const [key,blob] of images) tx.objectStore('exam_images').put(blob,key);
+        });
+    } finally { db.close(); }
+    await recordSyncChangesSafely([
+        ...exams.flatMap(([key,exam])=>buildExamSyncChanges(before.exams[key],exam)),
+        ...progress.map(([key,value])=>buildUpsertSyncChangeInput({
+            entityType:SYNC_ENTITY_TYPES.PROGRESS,entityId:key,
+            previousValue:before.progress[key]||{}, nextValue:value,
+        })),
+    ]);
+    if (sessionsChanged) await replaceLocalResumableSessions(after.sessions);
 };

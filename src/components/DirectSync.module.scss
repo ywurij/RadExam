@@ -1,0 +1,16 @@
+.box {
+    min-width:0; overflow-wrap:anywhere; line-height:1.65; padding:1rem;
+    border:1px solid #70999e80; border-radius:16px;
+    h2 {font-size:1.25rem}
+    small {font-size:.78rem}
+    p {font-size:.93rem;margin:.6rem 0}
+    label,svg,img {display:block;margin:.75rem auto;max-width:100%;height:auto}
+    fieldset {min-width:0;border:0;margin:0;padding:0}
+    pre {white-space:pre-wrap;max-height:12rem;overflow:auto;font-size:.85rem}
+    input,select {font:inherit;max-width:100%;padding:.5rem;border:1px solid #7899a4;border-radius:.55rem}
+    input:not([type=radio]) {display:block;width:100%}
+    button,a {display:inline-block;font:inherit;cursor:pointer;color:inherit;padding:.58rem .8rem;margin:.25rem .3rem .25rem 0;background:transparent;border:1px solid #70999e;border-radius:.65rem}
+    button:disabled {opacity:.5;cursor:default}
+    button[aria-pressed=true],button:not([aria-pressed]):not(:last-child),a {background:#126564;color:white;opacity:1}
+    [role=status] {font-weight:600}
+}

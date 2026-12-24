@@ -395,6 +395,11 @@ app.whenReady().then(async () => {
     appPath: app.getAppPath(),
     isPackaged: app.isPackaged,
   });
+  const stopDirect = require('./direct/ipc.cjs')(ipcMain, ensureMainWindowSender);
+  app.on('before-quit', stopDirect);
+  app.on('web-contents-created', (_, contents) => {
+    contents.on('destroyed', () => { if (!mainWindow || contents === mainWindow.webContents) stopDirect(); });
+  });
   registerCloudSyncIpc();
   registerDisplayIpc();
   if (app.isPackaged) {

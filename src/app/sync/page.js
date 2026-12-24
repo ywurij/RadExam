@@ -1,5 +1,5 @@
 "use client";
-
+import DirectSync from '@/components/DirectSync';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { isMobileTarget } from '@/lib/appTarget';
@@ -640,11 +640,13 @@ export default function CloudSyncPage({ embedded = false }) {
                 <button type="button" onClick={() => router.push('/')} className={styles.backButton}>← 戻る</button>
                 <div>
                     <span className={styles.eyebrow}>CLOUD SYNC</span>
-                    <h1>クラウド同期</h1>
+                    <h1>端末間の同期</h1>
                     <p>端末内のデータを本体として保ち、選択したクラウドのアプリ専用領域を介して差分を同期します。</p>
                 </div>
             </header>}
 
+            <DirectSync />
+            <h2>クラウド同期</h2>
             <section className={styles.localFirst}>
                 <strong>端末内のデータが本体です</strong>
                 <p>

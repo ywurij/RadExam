@@ -21,3 +21,7 @@ contextBridge.exposeInMainWorld('radexamDisplay', {
   getZoomFactor: () => ipcRenderer.invoke('display:get-zoom-factor'),
   setZoomFactor: value => ipcRenderer.invoke('display:set-zoom-factor', value),
 });
+
+contextBridge.exposeInMainWorld('radexamDirect', {
+  signal: (operation, ip, offer) => ipcRenderer.invoke('direct:signal', operation, ip, offer),
+});
