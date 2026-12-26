@@ -69,7 +69,7 @@ test('text-only share keeps encrypted bytes intact across blocks and reads back'
     const binary=new File([await seal(message,password)],'RadExam-request-123.radexamsync');
     const text=await textFile(binary);
     assert.equal(text.type,'text/plain');
-    assert.ok(text.name.endsWith('.txt'));
+    assert.equal(text.name,'RadExam-request-123.txt');
     assert.equal((await text.text()).includes('解説'),false);
     assert.deepEqual(await (await unpackFile(text)).arrayBuffer(),await binary.arrayBuffer());
     assert.deepEqual(await openPacket(text,password),message);

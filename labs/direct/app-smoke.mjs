@@ -44,8 +44,12 @@ try{
         }
         if (!desktop && process.argv.includes('--text-share')) {
             await page.addInitScript(()=>{
-                navigator.canShare=({files})=>files[0].type==='text/plain' && files[0].name.endsWith('.txt');
+                // Mimic Chrome accepting a custom extension at preflight but rejecting it at share time.
+                navigator.canShare=()=>true;
                 navigator.share=async({files})=>{
+                    if (files[0].type!=='text/plain' || !/^[^.]+\.txt$/.test(files[0].name)) {
+                        throw new DOMException('File type denied','NotAllowedError');
+                    }
                     if (!navigator.userActivation.isActive) throw Error('No user activation');
                     window.sharedFile={name:files[0].name,text:await files[0].text()};
                 };

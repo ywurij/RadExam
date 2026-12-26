@@ -10,7 +10,7 @@ export async function textFile(file) {
         const bytes = new Uint8Array(await file.slice(i, i + block).arrayBuffer());
         parts.push(btoa(String.fromCharCode(...bytes)), '\n');
     }
-    return new File(parts, file.name + '.txt', {type:'text/plain'});
+    return new File(parts, file.name.replace(/\.radexamsync$/i, '') + '.txt', {type:'text/plain'});
 }
 
 export async function unpackFile(blob) {

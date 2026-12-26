@@ -38,17 +38,13 @@ function Download({file,report}){
         let active=true;
         async function prepare(){
             if(!navigator.share || !navigator.canShare) throw Error('この環境では保存してから共有してください。');
-            if(navigator.canShare({files:[file]})){
-                setShared(file);
-                setHint('');
-                return;
-            }
+            // Android can report canShare=true before checking extension and MIME at share time.
             if(file.size>textLimit) throw Error('32 MiBを超えるため保存してから共有してください。');
             const text=await textFile(file);
             if(!active) return;
             if(!navigator.canShare({files:[text]})) throw Error('この環境では保存してから共有してください。');
             setShared(text);
-            setHint('共有時は暗号化された .txt を送ります。受信側では最新版の直接同期で読み込んでください。');
+            setHint('共有用の暗号化テキストを準備しました。受信側の「直接同期」で読み込んでください。');
         }
         prepare().catch(e=>{if(active)setHint(e.message);});
         return ()=>{active=false;};
@@ -60,8 +56,10 @@ function Download({file,report}){
     },[file]);
     return <div>
         <p>{file.name}（{Math.ceil(file.size/1024)} KB）</p>
+        {!native && shared && <p>共有用　{shared.name}（{Math.ceil(shared.size/1024)} KB）</p>}
         {!native && <p role="status">{hint}</p>}
         <button type="button" disabled={!native && !shared} onClick={async()=>{
+            const activated=navigator.userActivation?.isActive;
             try{
                 if(window.radexamDirect?.share){
                     await window.radexamDirect.share(file.name,await file.arrayBuffer());
@@ -74,7 +72,10 @@ function Download({file,report}){
                 const message=e.name==='AbortError'?'共有をキャンセルしました。':
                     '共有できませんでした（'+e.name+'）。保存後にファイルアプリから送ってください。';
                 if(native)report(message);
-                else setHint(message);
+                else if(e.name==='NotAllowedError'){
+                    const gesture=activated===false?'タップ未検出':activated?'タップ検出済み':'タップ状態不明';
+                    setHint('共有が拒否されました（NotAllowedError、'+gesture+'）。保存してファイルアプリから共有できます。');
+                }else setHint(message);
             }
         }}>{window.radexamDirect?.share?'共有する（AirDropなど）':'共有する'}</button>
         <a download={file.name} ref={anchor}>保存する</a>
