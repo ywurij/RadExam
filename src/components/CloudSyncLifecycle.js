@@ -29,8 +29,9 @@ export default function CloudSyncLifecycle() {
 
         const requestUpdateCheck = async () => {
             const now = Date.now();
-            if (disposed || now - lastAttemptAt < MINIMUM_SYNC_INTERVAL_MS) return;
+            if (disposed || document.documentElement.dataset.directSync || now - lastAttemptAt < MINIMUM_SYNC_INTERVAL_MS) return;
             lastAttemptAt = now;
+            document.documentElement.dataset.cloudSync='active';
             try {
                 const attempts = [];
                 if (googleClientId) {
@@ -60,6 +61,8 @@ export default function CloudSyncLifecycle() {
             } catch (error) {
                 // 通常利用は止めず、データ管理画面に保存されたエラーを表示する。
                 console.warn('Background cloud update check failed:', error);
+            } finally {
+                delete document.documentElement.dataset.cloudSync;
             }
         };
         const handleVisibilityChange = () => {

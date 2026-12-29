@@ -32,16 +32,19 @@ export async function peers(){
     const ids=new Set(keys.filter(k=>/^(peer|info):/.test(k)).map(k=>k.split(':')[1]));
     const records=await Promise.all([...ids].map(async id=>{
         const info=await store.getItem('info:'+id);
-        return {id,...info,alias:await store.getItem('alias:'+id),paired:keys.includes('peer:'+id)};
+        return {id,...info,automatic:keys.includes('trusted:'+id),alias:await store.getItem('alias:'+id),paired:keys.includes('peer:'+id)};
     }));
     return records.sort((a,b)=>(b.time||0)-(a.time||0));
 }
 const lock=fn=>navigator.locks ? navigator.locks.request('radexam-direct',fn) : fn();
 
-export function request(to,password,connected=null){
+export function request(to,password,connected=null,automatic=false){
     return lock(async()=>{
         const local=await snapshot(await read());
         const saved=to ? await store.getItem('peer:'+to) : null;
+        if(automatic && (saved?.version!==2 || !Object.keys(saved.hashes).length)){
+            throw Error('同期履歴がありません。手動で全件を確認してください。');
+        }
         if(connected && to && connected!==to) throw Error('接続先と送信先が異なります。');
         const msg=packet(local,device(),connected||to||null,saved?.version===2?saved:{},null,identity().name);
         if(saved?.receipt) msg.receipt=saved.receipt;
@@ -94,7 +97,7 @@ export function applyPreview({msg,data,local,plan,password,pending},choices,onRe
                     && item.field!=='images') kept[item.id]=choices[item.id];
             }
             onRecheck?.({data:fresh,local:current,plan:revised,msg,password,pending},kept);
-            throw Error('確認中の変更を再比較しました。未選択の項目と反映内容をご確認ください。');
+            throw Object.assign(Error('確認中の変更を再比較しました。未選択の項目と反映内容をご確認ください。'),{rechecked:true});
         }
         if (differs(result.hashes,local.hashes)) {
             await commitDirectData(data,after);
@@ -122,4 +125,24 @@ export function applyPreview({msg,data,local,plan,password,pending},choices,onRe
         }
         return reply;
     });
+}
+
+export async function signingKeys(){
+    return lock(async()=>{
+        const saved=await store.getItem('signing');
+        if(saved) return saved;
+        const {newKeys}=await import('./trust.mjs');
+        const keys=await newKeys();
+        await store.setItem('signing',keys);
+        return keys;
+    });
+}
+export async function allowAuto(id,key){
+    if(!key) return store.removeItem('trusted:'+id);
+    await store.setItem('trusted:'+id,key);
+}
+export async function trusted(peer){
+    const saved=await store.getItem('peer:'+peer.id);
+    return saved?.version===2 && Object.keys(saved.hashes).length>0 &&
+        !!peer.key && await store.getItem('trusted:'+peer.id)===peer.key;
 }

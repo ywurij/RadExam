@@ -318,7 +318,9 @@ export default function ExamSelector() {
         <div className={styles.container}>
             <h1 className={styles.title}>RadExam</h1>
 
+            <div id="app-updates"/>
             <div className={styles.homeActions}>
+                    <button type="button" onClick={() => router.push('/direct')}>端末間同期</button>
                     <button type="button" onClick={() => router.push('/search')}>
                         🔍 問題を検索
                     </button>

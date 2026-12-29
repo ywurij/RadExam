@@ -1,3 +1,4 @@
+import {proof,verify} from './trust.mjs';
 import {limit} from './protocol.mjs';
 import isLabAddress from '../../../electron/direct/address.cjs';
 
@@ -45,9 +46,9 @@ export async function photograph(file){
     } finally { bitmap.close(); }
 }
 
-export function connection({receive,status,fail,ready,self,confirmed}){
+export function connection({receive,status,fail,ready,self,confirmed,keys,trusted}){
     const pc=new RTCPeerConnection({iceServers:[]});
-    let channel,secret,peer,closed=false,finished=false;
+    let phase='hello',channel,secret,peer,closed=false,finished=false;
     const timeout=setTimeout(()=>abort(Error('接続期限切れ。Wi-Fiとファイアウォールを確認してください。')),180000);
     function close(){
         closed=true;
@@ -63,40 +64,66 @@ export function connection({receive,status,fail,ready,self,confirmed}){
         if (channel) return dc.close();
         channel=dc;
         dc.binaryType='arraybuffer';
-        let chunks=[],length=0;
+        let chunks=[],length=0,agreed=false,allow=false;
+        const fingerprint=description=>description?.sdp.match(/^a=fingerprint:sha-256 ([A-F0-9:]+)/im)?.[1].toUpperCase();
+        const endpoints=()=>[secret,fingerprint(pc.localDescription),fingerprint(pc.remoteDescription)];
+        let hello;
         dc.onopen=()=>{
-            dc.send(JSON.stringify({version:2,...self}));
+            hello=(async()=>{
+                const auth=keys ? await proof(keys,self.id,...endpoints()) : {};
+                dc.send(JSON.stringify({version:2,...self,...auth}));
+            })();
+            hello.catch(abort);
         };
         function connected(){
             clearTimeout(timeout);
-            ready(peer);
+            phase='data';
             status(window.radexamDirect?'接続しました。送信を開始してください。':'接続しました。PCからの送信を待っています。');
+            ready({...peer,automatic:agreed});
         };
         dc.onclose=()=>abort(Error('通信が終了しました。'));
         dc.onerror=()=>abort(Error('通信エラー。再接続してください。'));
-        dc.onmessage=({data})=>{
-            if(!peer){
+        let queue=Promise.resolve();
+        dc.onmessage=({data})=>{queue=queue.then(()=>onData(data)).catch(abort);};
+        async function onData(data){
+            if(closed || finished) return;
+            if(phase==='hello'){
                 try{
                     if(typeof data!=='string'||data.length>512) throw Error();
                     const info=JSON.parse(data);
                     if(info.version!==2 || typeof info.name!=='string'||info.name.length>36||
                         !/^[a-f0-9-]{36}$/.test(info.id)||info.id===self.id) throw Error();
                     peer={id:info.id,name:info.name};
-                    connected();
+                    await hello;
+                    if(keys && info.key){
+                        if(!await verify(info,...endpoints())) throw Error();
+                        peer.key=info.key;
+                        allow=await trusted(peer);
+                        phase='consent';
+                        dc.send(allow?'auto':'manual');
+                    }else connected();
                 }catch{abort(Error('端末を確認できません。両端末を最新版に更新してください。'));}
                 return;
             }
-            if (data==='done') {
-                confirmed(peer).catch(fail);
+            if(phase==='consent'){
+                if(data!=='auto' && data!=='manual') throw Error('端末確認に失敗しました。');
+                agreed=allow && data==='auto';
+                connected();
+                return;
+            }
+            if (data==='done' && phase==='receipt') {
                 finished=true;
+                try{await confirmed(peer);}catch(error){fail(error);dc.close();return;}
                 status('両端末で同期が完了しました。');
                 dc.close();
                 return;
             }
+            if(phase!=='data') throw Error('同期の順序が不正です。');
             if (data==='end' && length) {
                 const blob=new Blob(chunks);
                 chunks=[];length=0;
-                receive(blob,secret,peer.id).catch(abort);
+                phase='review';
+                await receive(blob,secret,peer.id);
                 return;
             }
             if (!(data instanceof ArrayBuffer)||!data.byteLength||(length+=data.byteLength)>limit) return abort(Error('受信データが不正です。'));
@@ -148,6 +175,7 @@ export function connection({receive,status,fail,ready,self,confirmed}){
                 channel.send(await blob.slice(i,i+16384).arrayBuffer());
                 if(i%2097152===0) status('送信中 '+Math.floor(i*100/blob.size)+'%');
             }
+            phase=window.radexamDirect?'data':'receipt';
             channel.send('end');
         },
     };

@@ -15,6 +15,9 @@ self.addEventListener('install', event => {
 });
 
 self.addEventListener('message', event => {
+    if (event.data === 'release') event.ports[0]?.postMessage({
+        build:VERSION.slice(0,12), notes:'QR差分の自動同期、ホームからの端末間同期、更新確認を追加しました。'
+    });
     if (event.data === 'activate') event.waitUntil(self.skipWaiting());
 });
 

@@ -52,3 +52,23 @@ test('Pages share target only hands off a valid sync attachment once',async()=>{
     assert.equal(await take(token).text(),data);
     assert.equal(take(token),null);
 });
+
+test('Mac detects numbered AirDrop retries and replies received before waiting for this request',async t=>{
+    const dir=await mkdtemp(join(tmpdir(),'radexam-inbox-'));
+    t.after(()=>rm(dir,{force:true,recursive:true}));
+    const file=suffix=>join(dir,'RadExam-reply-1798514639547'+suffix+'.txt');
+    const data='RadExam-Sync-Base64-v1\nAAAA';
+    await writeFile(file(''),data);
+    const old=await inbox(dir,'reply',Date.now()+1000);
+    assert.equal(await old(),null);
+    assert.equal(await old(),null);
+    const recent=await inbox(dir,'reply',Date.now()-10000);
+    assert.equal(await recent(),null);
+    assert.equal(new TextDecoder().decode(await recent()),data);
+    for(const suffix of [' 2',' 10',' (3)']){
+        await writeFile(file(suffix),data);
+        assert.equal(await recent(),null);
+        assert.equal(new TextDecoder().decode(await recent()),data);
+        assert.equal(await recent(),null);
+    }
+});

@@ -42,6 +42,7 @@ try{
             });
             await page.addInitScript(()=>{window.radexamDirect={signal:window.bridge};});
         }
+        if(!desktop) await page.addInitScript(()=>{window.open=url=>{window.attempted=url;return null;};});
         if (!desktop && process.argv.includes('--text-share')) {
             await page.addInitScript(()=>{
                 // Mimic Chrome accepting a custom extension at preflight but rejecting it at share time.
@@ -129,6 +130,7 @@ try{
             console.log('PASS camera stopped after automatic scan');
         }else await b.locator('input[capture]').setInputFiles({name:'code.png',mimeType:'image/png',buffer:image});
         const address=await b.locator('a').filter({hasText:'接続する（'}).getAttribute('href');
+        assert.equal(await b.evaluate(()=>window.attempted),address);
         const url=new URL(address);
         url.hostname='127.0.0.1';
         assert.equal((await fetch(url)).status,200);
@@ -144,6 +146,52 @@ try{
         await a.getByText('同期が完了しました。',{exact:true}).waitFor();
         for(const page of pages)assert.deepEqual(await db(page),['設問',false,5]);
         console.log('PASS QR + WebRTC delta');
+        for(const p of pages){
+            await p.getByRole('button',{name:/との自動同期を許可/}).click();
+            await p.getByText(/この端末で許可しました/).waitFor();
+        }
+        await b.exposeFunction('postAnswer',async address=>{
+            const endpoint=new URL(address);
+            endpoint.hostname='127.0.0.1';
+            assert.equal((await fetch(endpoint)).status,200);
+        });
+        await b.evaluate(()=>{window.open=url=>window.postAnswer(url);});
+        async function scan(){
+            await a.getByText('QRコードを表示',{exact:true}).click();
+            const next=await a.locator('svg:has(path)').filter({visible:true}).first().screenshot();
+            await b.locator('input[capture]').setInputFiles({name:'next.png',mimeType:'image/png',buffer:next});
+        }
+        await db(b,'progress');
+        await scan();
+        await b.getByText('両端末で同期が完了しました。',{exact:true}).waitFor();
+        for(const p of pages)assert.deepEqual(await db(p),['設問',true,5]);
+        console.log('PASS trusted QR auto sync without send/apply taps');
+        for(const p of pages)await p.evaluate(async text=>{
+            const open=indexedDB.open('RadTestLocal');
+            const db=await new Promise(resolve=>{open.onsuccess=()=>resolve(open.result);});
+            const tx=db.transaction('custom_exams','readwrite');
+            const exams=tx.objectStore('custom_exams');
+            const get=exams.get('r');
+            get.onsuccess=()=>{
+                const exam=get.result;
+                exam.questions[0].explanation=text;
+                exams.put(exam,'r');
+            };
+            await new Promise(resolve=>{tx.oncomplete=resolve;});
+            db.close();
+        },p===a?'desktop':'mobile');
+        await scan();
+        await b.getByText(/競合 1件/).waitFor();
+        await b.locator('article').first().getByRole('radio').first().click();
+        await b.getByText('反映して返信を作成',{exact:true}).click();
+        await b.getByText('両端末で同期が完了しました。',{exact:true}).waitFor();
+        console.log('PASS automatic sync pauses for mobile conflict and resumes');
+        await a.locator('summary').filter({hasText:'最終同期'}).click();
+        await a.getByText('自動同期を解除',{exact:true}).click();
+        await a.getByText('自動同期を解除しました。',{exact:true}).waitFor();
+        await scan();
+        await a.getByText('接続先に送信',{exact:true}).waitFor();
+        console.log('PASS one-sided revocation restores manual send');
         for(const page of pages){
             await page.getByText('ファイル共有',{exact:true}).click();
             await page.locator('input[autocomplete=off][type=password]').first().fill('only-for-this-test');

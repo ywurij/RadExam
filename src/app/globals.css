@@ -173,3 +173,9 @@ a {
   .themeSettingsField { justify-content: space-between; }
   .themeSettingsField select { min-width: 0; width: min(62%, 13rem); }
 }
+
+.releasePanel { margin: .6rem auto 1rem; text-align:center; color:var(--text-secondary); font-size:.88rem; line-height:1.6; }
+.releasePanel summary { cursor:pointer; padding:.5rem; }
+.releasePanel > div { background:var(--accent-soft); border-radius:.9rem; padding:1rem; color:var(--text-primary); }
+.releasePanel button { cursor:pointer; min-height:44px; margin:.35rem; padding:.55rem 1rem; border:1px solid var(--border-color); border-radius:.65rem; color:var(--text-primary); background:var(--surface-raised); }
+.releasePanel div button:first-of-type { color:white; background:#126564; }

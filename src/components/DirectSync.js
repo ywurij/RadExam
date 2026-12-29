@@ -1,12 +1,13 @@
 'use client';
 
-import {useState,useEffect,useRef} from 'react';
+import {useState,useEffect,useRef,useEffectEvent} from 'react';
 import { textFile, textLimit } from '@/lib/direct/share.mjs';
 import DirectScanner from './DirectScanner';
 import DirectReview from './DirectReview';
 import {QRCodeSVG} from 'qrcode.react';
 import {isMobileTarget} from '@/lib/appTarget';
-import {request,preview,applyPreview,peers,identity,rename,cleanName,confirmTransfer} from '@/lib/direct/service';
+import {canApply} from "@/lib/direct/trust.mjs";
+import {signingKeys,trusted,allowAuto,request,preview,applyPreview,peers,identity,rename,cleanName,confirmTransfer} from '@/lib/direct/service';
 import {connection} from '@/lib/direct/rtc.mjs';
 import styles from './DirectSync.module.scss';
 
@@ -78,6 +79,11 @@ function Download({file,report}){
 }
 export default function DirectSync(){
     const link=useRef(null);
+    const verified=useRef(null);
+    const [completed,setCompleted]=useState(false);
+    const [manual,setManual]=useState(false);
+    const [tryOpen,setTryOpen]=useState(true);
+    const [auto,setAuto]=useState(false);
     const [mode,setMode]=useState('qr');
     const [busy,setBusy]=useState(false);
     const [notice,setNotice]=useState('');
@@ -101,10 +107,10 @@ export default function DirectSync(){
         if(isMobileTarget && location.hash.startsWith('#receive-')){
             const token=location.hash.slice(9);
             history.replaceState(history.state,'',location.pathname+location.search);
-            setMode('file');
             const channel=new MessageChannel();
             const finish=file=>{
                 channel.port1.close();
+                setMode('file');
                 setIncoming(file);
                 setNotice(file?'共有ファイルを受け取りました。':'受信できませんでした。同期ファイルを手動で選択してください。');
                 document.getElementById('direct-sync')?.scrollIntoView();
@@ -117,10 +123,11 @@ export default function DirectSync(){
         window.radexamDirect?.signal('list').then(list=>{
             setAddresses(list);setIp(list[0]||'');
         }).catch(e=>setNotice(e.message));
-        const end=()=>link.current?.close();
+        const end=()=>{link.current?.close();link.current=null;};
         window.addEventListener('pagehide',end);
         return ()=>{end();window.removeEventListener('pagehide',end);};
     },[]);
+    const openInboxFile=useEffectEvent(bytes=>run(()=>receive(new Blob([bytes]),password,null,waiting)));
     useEffect(()=>{
         if(!waiting || busy || entry) return;
         let stopped=false,timer;
@@ -130,7 +137,7 @@ export default function DirectSync(){
                 if(stopped) return;
                 if(!bytes){timer=setTimeout(poll,1200);return;}
                 setWaiting(false);
-                await run(()=>receive(new Blob([bytes]),password,null,waiting));
+                await openInboxFile(bytes);
             }catch(e){
                 if(!stopped){setWaiting(false);setNotice(e.message);}
             }
@@ -138,8 +145,13 @@ export default function DirectSync(){
         timer=setTimeout(poll,1000);
         return ()=>{stopped=true;clearTimeout(timer);};
     },[waiting,busy,entry,password]);
+    useEffect(()=>{
+        if(!(busy||ready||code||waiting||entry||output||incoming)) return;
+        document.documentElement.dataset.directSync='active';
+        return ()=>{delete document.documentElement.dataset.directSync;};
+    },[busy,ready,code,waiting,entry,output,incoming]);
     function reset(){
-        setWaiting(false);setIncoming(null);
+        setWaiting(false);setIncoming(null);verified.current=null;setAuto(false);setCompleted(false);
         link.current?.close();link.current=null;setPeer(null);receipt.current=null;
         setReady(false);setCode('');setNotice('');setEntry(null);setOutput(null);
         setPassword('');setChoices({});setSent(false);setTarget('');
@@ -150,11 +162,32 @@ export default function DirectSync(){
         try{await fn();}catch(e){setNotice(e.message);}
         finally{setBusy(false);}
     }
+    async function commit(next,selected){
+        const reply=await applyPreview(next,selected,(revised,kept)=>{
+            setEntry({...revised,revision:(next.revision||0)+1});
+            setChoices(kept);
+        });
+        if(reply) receipt.current=next.msg.id;
+        setEntry(null);setKnown(await peers());
+        if(!reply)setTarget(next.msg.from);
+        await deliver(reply,true);
+    }
     async function receive(blob,key,connected,kind){
         setWaiting(false);
         setBusy(true);setNotice('受信内容を確認中…');
         try{
             const next=await preview(blob,key,connected);
+            if(connected){
+                if(connected!==verified.current?.id || !!next.msg.replyTo===isMobileTarget) throw Error('同期相手または送信方向が一致しません。');
+                if(canApply(next,verified.current.automatic,isMobileTarget)){
+                    setNotice('変更を自動で反映しています…');
+                    try{await commit(next,{});}catch(error){
+                        setNotice(error.message);
+                        if(!error.rechecked) throw error;
+                    }
+                    return;
+                }
+            }
             if(kind && Boolean(next.msg.replyTo)!==(kind==='reply')) throw Error('依頼・返信の種類が違います。');
             setIncoming(null);
             setEntry(next);setChoices({});setOutput(null);setNotice('内容を確認して反映してください。');
@@ -166,9 +199,29 @@ export default function DirectSync(){
     }
     async function connect(scanned){
         reset();
+        if(document.documentElement.dataset.cloudSync) throw Error('クラウド同期の確認が終わってから接続してください。');
+        const keys=await signingKeys().catch(()=>null);
         const rtc=connection({
+            keys,trusted:other=>!manual && trusted(other),
             receive,status:setNotice,self:identity(),
             ready:other=>{
+                if(link.current!==rtc) return;
+                verified.current=other;
+                setAuto(other.automatic);
+                if(!other.automatic && known.some(p=>p.id===other.id && p.automatic)){
+                    setNotice('今回は手動同期です。両端末の許可と同期履歴を確認してください。');
+                }
+                if(other.automatic){
+                    setNotice('登録済みの端末を確認しました。差分を同期しています…');
+                    if(!isMobileTarget) run(async()=>{
+                        try{
+                            const blob=await request(other.id,rtc.key,other.id,true);
+                            if(link.current===rtc) await deliver(blob,false);
+                        }catch(error){
+                            rtc.close();setReady(false);setCode('');throw error;
+                        }
+                    });
+                }
                 setPeer({...other,name:cleanName(other.name)});
                 setTarget(known.some(p=>p.id===other.id && p.paired)?other.id:'');
                 setReady(true);setCode('');
@@ -177,24 +230,30 @@ export default function DirectSync(){
                 const id=receipt.current;
                 if(id) await confirmTransfer(other.id,id);
                 setKnown(await peers());
-                setReady(false);
+                setReady(false);setCompleted(true);
             },
-            fail:e=>{setReady(false);setCode('');setNotice(e.message);}
+            fail:e=>{if(link.current!==rtc)return;setEntry(null);setReady(false);setCode('');setNotice(e.message);}
         });
         link.current=rtc;
         try{
             setNotice('接続準備中…');
             const result=scanned?await rtc.join(scanned):await rtc.host(ip);
+            if(link.current!==rtc || !result) return;
             setCode(result);
-            setNotice(scanned?'接続情報の受理後、タブが自動で閉じない場合は手動で戻ってください。':'3分以内に自分の端末だけで読み取ってください。');
+            if(scanned && tryOpen){
+                // Never replace the PWA document holding the live RTCPeerConnection.
+                try{window.open(result,'_blank','noopener,noreferrer');}catch{/* manual link below */}
+            }
+            setNotice(scanned?'接続が進まない場合は「接続する」を押してください。タブが残った場合は閉じて戻ってください。':'3分以内に自分の端末だけで読み取ってください。');
         }catch(e){rtc.close();throw e;}
     }
     async function deliver(blob,reply){
         if(mode==='qr'){
             await link.current.send(blob);
             if(!blob){
-                setNotice('同期が完了しました。');setReady(false);
-            }else setNotice(reply?'返信しました。PCで反映してください。':'送信しました。相手の端末で反映してください。');
+                setNotice('同期が完了しました。');setReady(false);setCompleted(true);
+            }else if(verified.current?.automatic) setNotice('相手の処理を待っています。確認画面が表示された端末では内容を確認してください。');
+            else setNotice(reply?'返信しました。PCで反映してください。':'送信しました。相手の端末で反映してください。');
             setSent(true);
         }else if(blob){
             setOutput(new File([blob],'RadExam-'+(reply?'reply':'request')+'-'+Date.now()+'.radexamsync',{type:'application/octet-stream'}));
@@ -213,9 +272,19 @@ export default function DirectSync(){
             </option>)}
         </select>
     </label>;
+    async function permission(id,key){
+        await allowAuto(id,key);
+        setKnown(await peers());
+        setNotice(key?'この端末で許可しました。相手側でも許可すると次回から自動同期します。':'自動同期を解除しました。');
+    }
     return <section id="direct-sync" className={styles.box}>
         <h2>直接同期 <small>ベータ</small></h2>
-        <p>問題・画像・正解・解説・演習履歴・中断履歴を双方向で共有します。元のPDFは含みません。削除は伝わらず、相手に残った項目が復元されることがあります。</p>
+        <details><summary>同期範囲と注意点</summary><p>問題・画像・正解・解説・演習履歴・中断履歴を双方向で共有します。元のPDFは含みません。削除は伝わらず、相手に残った項目が復元されることがあります。</p></details>
+        {known.some(p=>p.time) && <details>
+            <summary>最終同期　{new Date(known.find(p=>p.time).time).toLocaleString('ja-JP')}</summary>
+            {known.filter(p=>p.time).map(p=><p key={p.id}>{endpoint(p)}　{new Date(p.time).toLocaleString('ja-JP')}
+                {p.automatic && <button type="button" disabled={busy||ready||!!code} onClick={()=>run(()=>permission(p.id,null))}>自動同期を解除</button>}</p>)}
+        </details>}
          {self && <details className={styles.names}>
             <summary>この端末　{endpoint(self)}　／　名前を編集</summary>
             <fieldset disabled={busy||ready||!!entry||!!code}>
@@ -224,8 +293,8 @@ export default function DirectSync(){
             </fieldset>
             <small>名前は接続相手に表示されます。同名の場合はIDも確認してください。</small>
         </details>}
-        <small>送信上限 256 MiB ／ モバイル共有は変換前32 MiBまで</small>
-        <p>最初に両端末でバックアップを保存し、同期中は編集やクラウド同期を控えてください。</p>
+        <details><summary>転送上限とバックアップ</summary><small>送信上限 256 MiB ／ モバイル共有は変換前32 MiBまで</small>
+        <p>最初に両端末でバックアップを保存し、同期中は編集やクラウド同期を控えてください。</p></details>
         <div>{[['qr','同じLANでQR接続'],['file','ファイル共有']].map(([id,name])=>
             <button key={id} type="button" disabled={busy||id===mode} aria-pressed={mode===id}
                 onClick={()=>{reset();setMode(id);}}>{name}</button>)}</div>
@@ -243,12 +312,13 @@ export default function DirectSync(){
             })}>依頼ファイルを作成</button>
             {output && <Download key={output.name} file={output} report={setNotice}/>}
             {!isMobileTarget && typeof window!=='undefined' && window.radexamDirect?.inbox && <div>
-                <p>送信前に待機を開始すると、3分間「ダウンロード」に新しく届いた同期ファイルを自動で開きます。反映前に内容をご確認ください。</p>
+                <p>待機中の3分間、「ダウンロード」に届いた同期ファイルを自動で開きます。画面に表示中の依頼への返信は、依頼作成後かつ直近3分以内に届いたものも確認します。反映前に内容をご確認ください。</p>
                 {waiting ? <button type="button" onClick={()=>{setWaiting(false);setNotice('待機を停止しました。');}}>受信待機を停止</button> :
                     ['request','reply'].map(kind=><button key={kind} type="button" disabled={password.length<12}
                         onClick={()=>run(async()=>{
-                            await window.radexamDirect.inbox(kind);
-                            setWaiting(kind);setNotice('AirDropの受信待機中…');
+                            const since=output?.name.startsWith('RadExam-request-') ? output.lastModified : undefined;
+                            await window.radexamDirect.inbox(kind,since);
+                            setWaiting(kind);setNotice(kind==='reply'?'AirDropの返信を待機中…':'AirDropの依頼を待機中…');
                         })}>{kind==='request'?'依頼':'返信'}の受信を待つ</button>)}
             </div>}
             {isMobileTarget && <p>Androidで受信したファイルの共有先にRadExamがあれば、直接ここに渡せます。</p>}
@@ -260,6 +330,11 @@ export default function DirectSync(){
                 }}/>
             </label>
         </> : <>
+            {!ready && !code && <details>
+                <summary>QR接続の設定</summary>
+                {isMobileTarget && <label><input type="checkbox" checked={tryOpen} onChange={e=>setTryOpen(e.target.checked)}/>読み取り後に自動接続を試す</label>}
+                <label><input type="checkbox" checked={manual} onChange={e=>setManual(e.target.checked)}/>登録済みでも今回は手動で確認する</label>
+            </details>}
             {!ready && !code && (isMobileTarget ? <DirectScanner onCode={value=>run(()=>connect(value))}/> : <>
                 <p>信頼できるLANでデスクトップアプリを開き、モバイル版の直接同期から読み取ってください。</p>
                 {addresses.length>0 ? <><select aria-label="PCのIP" value={ip} onChange={e=>setIp(e.target.value)}>
@@ -271,7 +346,12 @@ export default function DirectSync(){
             {code && (isMobileTarget?<a href={code} target="_blank" rel="noopener noreferrer">接続する（{new URL(code).hostname}）</a>:
                 <QRCodeSVG value={code} size={440} marginSize={5} level="Q"/>)}
              {ready && peer && <p>接続先　{displayPeer(peer)}</p>}
-            {ready && !sent && !isMobileTarget && <>{destination}
+            {completed && !peer?.key && <p>自動同期を利用するには、両端末の更新と端末内の保存設定を確認してください。</p>}
+            {completed && peer?.key && !known.find(p=>p.id===peer.id)?.automatic && <div>
+                <p>自分の端末であることを確認してください。両端末で許可すると、競合のない差分は次回から自動で反映されます。</p>
+                <button type="button" onClick={()=>run(()=>permission(peer.id,peer.key))}>{displayPeer(peer)} との自動同期を許可</button>
+            </div>}
+            {ready && !auto && !sent && !isMobileTarget && <>{destination}
                 {!target && <p>全件を送ります。接続した端末の名前とIDを確認してください。</p>}
                 <button type="button" onClick={()=>run(async()=>deliver(await request(target,link.current.key,peer.id),false))}>接続先に送信</button>
             </>}
@@ -280,16 +360,7 @@ export default function DirectSync(){
         <p role="status">{notice}</p>
         {entry && <DirectReview key={entry.msg.id+'-'+(entry.revision||0)} entry={entry} choices={choices} setChoices={setChoices}
             localName={endpoint(self||identity())} remoteName={displayPeer({id:entry.msg.from,name:cleanName(entry.msg.name)})}
-            busy={busy} onApply={()=>run(async()=>{
-                const reply=await applyPreview(entry,choices,(revised,kept)=>{
-                    setEntry({...revised,revision:(entry.revision||0)+1});
-                    setChoices(kept);
-                });
-                if(reply) receipt.current=entry.msg.id;
-                setEntry(null);setKnown(await peers());
-                if(!reply)setTarget(entry.msg.from);
-                await deliver(reply,true);
-            })}/>}
+            busy={busy} onApply={()=>run(()=>commit(entry,choices))}/>}
         <button type="button" disabled={busy} onClick={reset}>閉じてリセット</button>
     </section>;
 }

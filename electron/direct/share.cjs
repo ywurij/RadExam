@@ -3,11 +3,11 @@ const path = require('node:path');
 
 module.exports = function registerShare({ app, BrowserWindow, ShareMenu, ipcMain }, check) {
     let session;
-    ipcMain.handle('direct:inbox', async (event, action) => {
+    ipcMain.handle('direct:inbox', async (event, action, requestedAt) => {
         check(event);
         if (event.senderFrame !== event.sender.mainFrame) throw Error('受信できません。');
         if (action === 'request' || action === 'reply') {
-            const poll = await require('./inbox.cjs')(app.getPath('downloads'), action);
+            const poll = await require('./inbox.cjs')(app.getPath('downloads'), action, requestedAt);
             session = {poll, owner:event.sender, until:Date.now()+180000};
             return;
         }
