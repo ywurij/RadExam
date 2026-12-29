@@ -190,3 +190,30 @@ test('reply merges an independent edit made after request; changing the same ite
         {id:5,explanation:'peer edit',genre:'追加'});
     assert.equal((await inspect(await snapshot(sample('mine')),reply,a,pending)).conflicts.length,1);
 });
+
+test('warm delta checks content even with identical image size and unchanged timestamps',async()=>{
+    const data=sample();
+    const image=(bytes,type='image/png')=>new Blob([bytes],{type});
+    data.images.pic=image('abc');
+    data.progress.q={status:'ok',updatedAt:1};
+    const first=await snapshot(data);
+    const delta=async()=>packet(await snapshot(structuredClone(data)),a,b,first).changes.map(([key])=>JSON.parse(key)[0]).sort();
+    data.progress.q.updatedAt++;
+    assert.deepEqual(await delta(),[]);
+    data.images.pic=image('abc','image/jpeg');
+    assert.deepEqual(await delta(),['images']);
+    data.images.pic=image('abd');
+    data.exams.r.questions[0].explanation='B';
+    data.progress.q.status='ng';
+    assert.deepEqual(await delta(),['images','progress','question']);
+    data.images.pic=image('abc');
+    assert.deepEqual(await delta(),['progress','question']);
+});
+
+test('cached local field hashes remain independent of previously returned snapshots',async()=>{
+    const before=await snapshot(sample());
+    const key=JSON.stringify(['question','r','5']);
+    const original=before.fields[key].explanation;
+    before.fields[key].explanation='changed';
+    assert.equal((await snapshot(sample())).fields[key].explanation,original);
+});

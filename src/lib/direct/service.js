@@ -87,7 +87,8 @@ export function applyPreview({msg,data,local,plan,password,pending,bulk,report,v
         if (await store.getItem('seen:'+msg.id) ||
             (msg.replyTo && (await store.getItem('pending'))?.id!==msg.replyTo)) throw Error('この同期は終了しています。');
         const after=prepareDirectData(merge(data,local,plan,choices),data);
-        const result=await snapshot(after);
+        // An empty merge leaves the preview intact. Still reread storage below before confirming.
+        const result=plan.records.size ? await snapshot(after) : local;
         const response=msg.replyTo ? null : plan.legacy ? await legacyReply(result,device(),msg)
             : packet(result,device(),msg.from,msg.hashes,msg.id,identity().name);
         const reply=response ? await (bulk?prepareBulk:seal)(response,password) : null;

@@ -16,7 +16,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('message', event => {
     if (event.data === 'release') event.ports[0]?.postMessage({
-        build:VERSION.slice(0,12), notes:'核医学専門医試験の巻末図を表示するためのPDFを直接同期に追加しました。'
+        build:VERSION.slice(0,12), notes:'直接同期で変更のない問題・演習状況・画像の差分確認を高速化しました。'
     });
     if (event.data === 'activate') event.waitUntil(self.skipWaiting());
 });

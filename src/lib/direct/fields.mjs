@@ -1,4 +1,4 @@
-import {pdfHashes} from './pdfs.mjs';
+import {pdfHashes,blockHash} from './pdfs.mjs';
 // Only storage bookkeeping is ignored. Session timestamps and array order are significant.
 export const stable = value => JSON.stringify(value, (_,item) =>
     item && typeof item === 'object' && !Array.isArray(item)
@@ -47,6 +47,29 @@ async function imageFingerprint(blob){
     }
     return fingerprint('images',url);
 }
+// Local snapshots only. Never trust a filename, size or timestamp as a content key.
+// Keep only digests in memory, and replace the index after each successful scan.
+let previous=new Map();
+export function localScan(){
+    const next=new Map();
+    return {
+        async read(key,type,value){
+            let signature;
+            if(type==='images' && value instanceof Blob){
+                if(value.size>32*1024*1024) throw Error('同期できる画像は1枚32 MiBまでです。');
+                signature=value.type+':'+await blockHash(value);
+            }else if(type==='question'||type==='progress'){
+                signature=await digest(stable(fieldsOf(type,value)));
+            }else return fingerprint(type,value);
+            const old=previous.get(key);
+            const result=old?.signature===signature ? old.result : await fingerprint(type,value);
+            if(next.size<20000) next.set(key,{signature,result});
+            return {hash:result.hash,fields:{...result.fields}};
+        },
+        finish(){previous=next;},
+    };
+}
+
 export async function fingerprint(type,value) {
     if(type==='images' && value instanceof Blob){
         if(!fingerprints.has(value)) fingerprints.set(value,imageFingerprint(value));

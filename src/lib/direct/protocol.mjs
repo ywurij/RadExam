@@ -1,6 +1,6 @@
 import {appendixRefs,pdfDataUrl} from './pdfs.mjs';
 import {dataUrlToBlob} from '../dataUrl.mjs';
-import {stable, digest, fingerprint, fieldPlan, resolveFields} from './fields.mjs';
+import {stable, digest, fingerprint, localScan, fieldPlan, resolveFields} from './fields.mjs';
 import { unpackFile } from './share.mjs';
 import { encryptBackupBlob, decryptBackupBlob } from '../backupEncryption.mjs';
 
@@ -34,18 +34,28 @@ export async function snapshot(data,report) {
     const keys=Object.keys(values);
     const blobs=keys.filter(k=>values[k] instanceof Blob);
     const rest=keys.filter(k=>!(values[k] instanceof Blob));
+    const scan=localScan();
+    async function check(key){
+        const fp=await scan.read(key,JSON.parse(key)[0],values[key]);
+        hashes[key]=fp.hash;
+        fields[key]=fp.fields;
+    }
     for(let i=0;i<rest.length;i+=32){
-        await Promise.all(rest.slice(i,i+32).map(async key=>{
-            const fp=await fingerprint(JSON.parse(key)[0],values[key]);
-            hashes[key]=fp.hash;
-            fields[key]=fp.fields;
-        }));
+        await Promise.all(rest.slice(i,i+32).map(check));
     }
-    for(const [i,key] of blobs.entries()){
-        const fp=await fingerprint(JSON.parse(key)[0],values[key]);
-        hashes[key]=fp.hash;fields[key]=fp.fields;
-        if(i%20===0||i===blobs.length-1) report?.('画像・PDFの差分を確認中 '+(i+1)+' / '+blobs.length+' 件');
+    // Bound concurrent binary reads on phones. PDFs and large images run alone.
+    let done=0;
+    while(done<blobs.length){
+        let end=done;
+        while(end<blobs.length && end<done+4 && values[blobs[end]].size<=1024*1024 &&
+            JSON.parse(blobs[end])[0]==='images') end++;
+        if(end===done) end++;
+        await Promise.all(blobs.slice(done,end).map(check));
+        if(!done||Math.floor(end/20)!==Math.floor(done/20)||end===blobs.length)
+            report?.('画像・PDFの差分を確認中 '+end+' / '+blobs.length+' 件');
+        done=end;
     }
+    scan.finish();
     return {values,hashes,fields,...(data.directPdfs?{appendix:1}:{})};
 }
 
