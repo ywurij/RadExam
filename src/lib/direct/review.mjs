@@ -1,7 +1,9 @@
+import {appendixRefs} from './pdfs.mjs';
 import {labels,stable} from './fields.mjs';
 
 export function reviewRows(entry){
     const {plan,local,data}=entry;
+    const pdfs=appendixRefs(data.exams);
     const progress=new Map(), images=new Map();
     for(const [key,value] of Object.entries(local.values)){
         const [type,exam,qid]=JSON.parse(key);
@@ -13,7 +15,7 @@ export function reviewRows(entry){
     return plan.items.filter(item=>!item.side).map(item=>{
         const [type,k,qid]=JSON.parse(item.key);
         const here=local.values[item.key], there=plan.incoming.get(item.key);
-        const loc=type==='progress'?progress.get(k):type==='images'?images.get(k):
+        const loc=type==='pdfs'?{exam:pdfs.get(k)?.examId,year:pdfs.get(k)?.year}:type==='progress'?progress.get(k):type==='images'?images.get(k):
             {exam:type==='session'?here.examId:k,year:here.year,number:here.questionNumber,qid};
         const exam=loc?.exam||'';
         const year=String(loc?.year||'');

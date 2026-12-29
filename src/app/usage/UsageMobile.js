@@ -17,26 +17,26 @@ export default function UsagePage() {
             <button type="button" onClick={() => router.push('/')} style={{ minHeight: 44, padding: '0 0.9rem', border: '1px solid var(--border-color)', borderRadius: '0.7rem', background: 'var(--surface-raised)', color: 'var(--text-primary)', fontWeight: 700 }}>← 戻る</button>
             <header style={{ margin: '1.3rem 0 1.5rem' }}>
                 <p style={{ margin: 0, color: 'var(--accent)', fontSize: '0.75rem', fontWeight: 800, letterSpacing: '0.12em' }}>RADEXAM MOBILE</p>
-                <h1 style={{ margin: '0.25rem 0 0.45rem', fontSize: 'clamp(1.8rem, 7vw, 2.6rem)' }}>簡易版の使い方</h1>
+                <h1 style={{ margin: '0.25rem 0 0.45rem', fontSize: 'clamp(1.8rem, 7vw, 2.6rem)' }}>モバイル版の使い方</h1>
                 <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.7 }}>iPhone・iPad・Androidで、Mac/PC版の試験データを使って演習するためのアプリです。</p>
             </header>
 
             <div style={{ display: 'grid', gap: '1rem' }}>
                 <section style={sectionStyle}>
-                    <h2 style={{ margin: '0 0 0.55rem', fontSize: '1.15rem' }}>1. クラウドへ接続する</h2>
-                    <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.7 }}>ホームの「データ管理」を開き、Google DriveまたはOneDriveへ接続します。同時に接続できるクラウドは1サービスだけです。</p>
+                    <h2 style={{ margin: '0 0 0.55rem', fontSize: '1.15rem' }}>1. PCと直接同期する</h2>
+                    <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.7 }}>同じWi-Fiで両端末のホームから「端末間同期」を開きます。PCのQRコードを「カメラで読み取る」で読み取り、接続が進まなければ「接続する」を押します。初回はPCから送信し、モバイルで反映して返信、PCで反映して完了します。核医学の巻末図が参照するPDFはファイル全体を同期します。</p>
                 </section>
                 <section style={sectionStyle}>
-                    <h2 style={{ margin: '0 0 0.55rem', fontSize: '1.15rem' }}>2. Mac/PC版のデータを取得する</h2>
-                    <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.7 }}>Mac/PC版で変更を送信してから、モバイル版で「クラウドから更新を取得」を押します。試験、画像・PDF、解説、学習履歴、中断履歴が端末内へ保存されます。</p>
+                    <h2 style={{ margin: '0 0 0.55rem', fontSize: '1.15rem' }}>2. 次回からの同期を簡単にする</h2>
+                    <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.7 }}>同期完了後に自分の端末であることを確認し、両方で「自動同期を許可」を押します。以降はQR接続で差分を同期し、競合時は変更内容を確認できます。「最終同期」で履歴を確認したり、許可を解除したりできます。</p>
                 </section>
                 <section style={sectionStyle}>
                     <h2 style={{ margin: '0 0 0.55rem', fontSize: '1.15rem' }}>3. 演習・記録・編集</h2>
                     <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.7 }}>年度・ジャンル・出題数を選び、演習を開始します。正誤、お気に入り、中断位置は自動保存されます。回答表示後は解説とジャンルを編集できます。</p>
                 </section>
                 <section style={sectionStyle}>
-                    <h2 style={{ margin: '0 0 0.55rem', fontSize: '1.15rem' }}>4. モバイル版の変更を送信する</h2>
-                    <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.7 }}>演習や編集のあとに「この端末の変更を送信」を押します。未取得の更新が表示された場合は、先にクラウドから取得してください。</p>
+                    <h2 style={{ margin: '0 0 0.55rem', fontSize: '1.15rem' }}>4. ほかの方法で同期する</h2>
+                    <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.7 }}>同じWi-Fiを使えない場合は「ファイル共有」で依頼と返信を往復します。Google Drive・OneDriveも「データ管理」から利用できます。クラウドでは先に「クラウドから更新を取得」を押し、編集後に「この端末の変更を送信」を押します。</p>
                 </section>
                 <section style={sectionStyle}>
                     <h2 style={{ margin: '0 0 0.55rem', fontSize: '1.15rem' }}>5. 手動バックアップも保存する</h2>

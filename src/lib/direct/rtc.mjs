@@ -76,7 +76,7 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
         let chunks=[],length=0,agreed=false,allow=false,stream,started;
         function nextFrame(state){
             heartbeat();
-            status(progress('画像受信中',state.done,state.total,state.reused,started));
+            status(progress('画像・PDF受信中',state.done,state.total,state.reused,started));
             dc.send('next:'+state.index);
         }
         const fingerprint=description=>description?.sdp.match(/^a=fingerprint:sha-256 ([A-F0-9:]+)/im)?.[1].toUpperCase();
@@ -85,7 +85,7 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
         dc.onopen=()=>{
             hello=(async()=>{
                 const auth=keys ? await proof(keys,self.id,...endpoints()) : {};
-                dc.send(JSON.stringify({version:2,...self,...auth,bulk:1}));
+                dc.send(JSON.stringify({version:2,...self,...auth,bulk:1,appendix:1}));
             })();
             hello.catch(abort);
         };
@@ -117,7 +117,7 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
                     const info=JSON.parse(data);
                     if(info.version!==2 || typeof info.name!=='string'||info.name.length>36||
                         !/^[a-f0-9-]{36}$/.test(info.id)||info.id===self.id) throw Error();
-                    peer={id:info.id,name:info.name,bulk:info.bulk===1};
+                    peer={id:info.id,name:info.name,bulk:info.bulk===1,appendix:info.appendix===1};
                     await hello;
                     if(keys && info.key){
                         if(!await verify(info,...endpoints())) throw Error();
@@ -249,7 +249,7 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
                         const size=blob.groups[count++].size;
                         reused+=size;done+=size;
                     }
-                    status(progress('画像送信中',done,blob.total,reused,started));
+                    status(progress('画像・PDF送信中',done,blob.total,reused,started));
                     if(index===blob.groups.length) break;
                     const encrypted=await blob.frame(index);
                     const next=await exchange(encrypted,'frame');

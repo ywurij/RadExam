@@ -1,6 +1,6 @@
 const LOCAL_IMAGE_PREFIX = 'local-image://';
 
-const buildExamPdfKey = (examId, sourcePage) => {
+export const buildExamPdfKey = (examId, sourcePage) => {
     if (typeof sourcePage?.pdfKey === 'string' && sourcePage.pdfKey) {
         return sourcePage.pdfKey;
     }

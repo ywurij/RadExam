@@ -5,11 +5,13 @@ import assert from 'node:assert/strict';
 import {signal,addresses} from '../../electron/direct/signal.mjs';
 import pack from '../../electron/direct/compact.cjs';
 const ip=addresses()[0];
+const pdfFile=process.argv.includes('--pdf-file');
+const pdfUpgrade=process.argv.includes('--pdf-upgrade');
 let session;
 const browser=await chromium.launch({channel:'chrome'});
 try{
     const pages=[];
-    for(const desktop of [true,false]){
+    for(const desktop of (process.argv.includes("--three")?[true,false,false]:[true,false])){
         const page=await browser.newPage({serviceWorkers:'block'});
         pages.push(page);
         page.setDefaultTimeout(6000);
@@ -18,7 +20,8 @@ try{
         await page.route('**/*',async route=>{
             const u=new URL(route.request().url());
             if(u.hostname!=='test.invalid')return route.abort();
-            const path=u.pathname.replace(/^\/RadExam/,'');
+            let path=u.pathname.replace(/^\/RadExam/,'');
+            if(!desktop && path==='/quiz/') path='/quiz/index.html';
             const file=root+(path.startsWith('/sync')?(desktop?'/.next/server/app/sync.html':'/sync/index.html'):desktop?path.replace('/_next/','/.next/'):path);
             if(!file.startsWith(root+'/')||!statSync(file,{throwIfNoEntry:false})?.isFile())return route.abort();
             return route.fulfill({path:file});
@@ -57,6 +60,7 @@ try{
             });
         }
         await page.goto('https://test.invalid'+(desktop?'/sync':'/RadExam/sync/'));
+        if(pages.length===3)continue;
         await page.locator('summary').filter({hasText:'名前を編集'}).click();
         await page.getByLabel('この端末の名前').fill(desktop?'検証Mac':'勉強用タブレット');
         await page.getByText('名前を保存',{exact:true}).first().click();
@@ -64,6 +68,7 @@ try{
         await page.getByText('ファイル共有',{exact:true}).click();
         await page.locator('input[autocomplete=off][type=password]').first().fill('only-for-this-test');
     }
+    const c=pages.length===3?pages.pop():null;
     const [a,b]=pages;
     const db=(page,write)=>page.evaluate(async seed=>{
         const open=indexedDB.open('RadTestLocal');
@@ -82,6 +87,51 @@ try{
         return [exam.result?.questions[0]?.question,progress.result?.favorite,img.result?.size];
     },write);
     await db(a,'exam');await db(b,'progress');
+    async function seedAppendix(includeFile){
+        const tmp=await browser.newPage();
+        await tmp.setContent('<style>@page {size:200px 200px;margin:0}body{margin:0}div{height:200px;background:red;break-after:page}section{height:200px;background:blue}</style><div></div><section></section>');
+        const bytes=await tmp.pdf({preferCSSPageSize:true,printBackground:true});
+        await tmp.close();
+        await a.evaluate(async ({includeFile,bytes})=>{
+            const open=indexedDB.open('RadTestLocal');
+            const db=await new Promise(resolve=>{open.onsuccess=()=>resolve(open.result);});
+            const tx=db.transaction(['custom_exams','exam_pdfs'],'readwrite');
+            const exams=tx.objectStore('custom_exams');
+            const get=exams.get('r');
+            get.onsuccess=()=>{
+                const exam=get.result;
+                exam.questions[0].year=2026;
+                exam.questions[0].questionNumber=1;
+                exam.questions[0].sourcePages=[{sourceType:'nuclear-appendix',pdfName:'appendix.pdf',pdfYear:2026,pageNumber:2,rotation:0}];
+                exams.put(exam,'r');
+            };
+            if(includeFile){
+                const blob=new Blob([Uint8Array.from(bytes)],{type:'application/pdf'});
+                for(const name of ['appendix.pdf','unrelated.pdf']){
+                    tx.objectStore('exam_pdfs').put({examId:'r',year:2026,name,blob},'r::2026::'+name);
+                }
+            }
+            await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=reject;});
+            db.close();
+        },{includeFile,bytes:Array.from(bytes)});
+    }
+    if(pdfFile||pdfUpgrade) await seedAppendix(pdfFile);
+    async function checkAppendix(){
+        const keys=await b.evaluate(async()=>{
+            const open=indexedDB.open('RadTestLocal');
+            const db=await new Promise(resolve=>{open.onsuccess=()=>resolve(open.result);});
+            const query=db.transaction('exam_pdfs').objectStore('exam_pdfs').getAllKeys();
+            return new Promise(resolve=>{query.onsuccess=()=>{db.close();resolve(query.result);};});
+        });
+        assert.deepEqual(keys,['r::2026::appendix.pdf']);
+        await b.goto('https://test.invalid/RadExam/quiz/?exam=r&year=all&count=1');
+        await b.getByText('巻末図（別紙）',{exact:true}).waitFor();
+        await b.waitForFunction(()=>Array.from(document.querySelectorAll('canvas')).some(canvas=>{
+            const [r,g,b]=canvas.getContext('2d').getImageData(50,50,1,1).data;
+            return r<10 && g<10 && b>240;
+        }));
+        console.log('PASS only referenced PDF stored and page 2 rendered in mobile quiz');
+    }
     async function send(from,to,button){
         if(from===b && process.argv.includes('--text-share')){
             await from.getByText('共有する',{exact:true}).click();
@@ -107,6 +157,7 @@ try{
         await a.getByText('同期が完了しました。',{exact:true}).waitFor();
         for(const page of pages)assert.deepEqual(await db(page),['設問',true,5]);
         console.log('PASS file round trip and IndexedDB');
+        if(pdfUpgrade) await seedAppendix(true);
         if(!process.argv.includes('--large')) await db(b,'edit');
         if(!ip)throw Error('No private IP for local RTC test');
         for(const p of pages)await p.getByText('同じLANでQR接続',{exact:true}).click();
@@ -141,7 +192,7 @@ try{
         }else await normalRoundTrip();
         async function normalRoundTrip(){
             await a.getByText('接続先に送信',{exact:true}).click();
-            await b.getByText(/依頼 0件/).waitFor();
+            await b.getByText(pdfUpgrade?/依頼 1件/:/依頼 0件/).waitFor();
             await b.getByText('反映して返信を作成',{exact:true}).click();
             await a.getByText(/返信 1件/).waitFor();
             await a.getByText('反映して完了',{exact:true}).click();
@@ -150,6 +201,7 @@ try{
             await a.getByText('同期が完了しました。',{exact:true}).waitFor();
             for(const page of pages)assert.deepEqual(await db(page),['設問',false,5]);
             console.log('PASS QR + WebRTC delta');
+            if(pdfUpgrade||pdfFile) return checkAppendix();
             for(const p of pages){
                 await p.getByRole('button',{name:/との自動同期を許可/}).click();
                 await p.getByText(/この端末で許可しました/).waitFor();
@@ -160,16 +212,49 @@ try{
                 assert.equal((await fetch(endpoint)).status,200);
             });
             await b.evaluate(()=>{window.open=url=>window.postAnswer(url);});
-            async function scan(){
+            async function scan(phone=b){
                 await a.getByText('QRコードを表示',{exact:true}).click();
                 const next=await a.locator('svg:has(path)').filter({visible:true}).first().screenshot();
-                await b.locator('input[capture]').setInputFiles({name:'next.png',mimeType:'image/png',buffer:next});
+                await phone.locator('input[capture]').setInputFiles({name:'next.png',mimeType:'image/png',buffer:next});
             }
             await db(b,'progress');
             await scan();
             await b.getByText('両端末で同期が完了しました。',{exact:true}).waitFor();
             for(const p of pages)assert.deepEqual(await db(p),['設問',true,5]);
             console.log('PASS trusted QR auto sync without send/apply taps');
+            if(c){
+                await c.exposeFunction('postAnswer',async address=>{
+                    const endpoint=new URL(address);
+                    endpoint.hostname='127.0.0.1';
+                    assert.equal((await fetch(endpoint)).status,200);
+                });
+                await c.evaluate(()=>{window.open=url=>window.postAnswer(url);});
+                await scan(c);
+                await a.getByText('接続先に送信',{exact:true}).click();
+                await c.getByText('反映して返信を作成',{exact:true}).click();
+                await a.getByText('反映して完了',{exact:true}).click();
+                await c.getByText('両端末で同期が完了しました。',{exact:true}).waitFor();
+                assert.deepEqual(await db(c),['設問',true,5]);
+                for(const p of [a,c]){
+                    await p.getByRole('button',{name:/との自動同期を許可/}).click();
+                    await p.getByText(/この端末で許可しました/).waitFor();
+                }
+                await db(c,'edit');
+                for(const mobile of [c,b]){
+                    await scan(mobile);
+                    await a.getByText('QRコードを表示',{exact:true}).waitFor();
+                    await mobile.getByText('両端末で同期が完了しました。',{exact:true}).waitFor();
+                }
+                for(const p of [a,b,c])assert.deepEqual(await db(p),['設問',false,5]);
+                await a.reload();
+                await a.locator('summary').filter({hasText:'最終同期'}).click();
+                const history=a.locator('#direct-sync details').filter({hasText:'直近10回分'});
+                assert.equal(await history.locator('section').count(),2);
+                assert.ok(await history.locator('li').filter({hasText:/QR.*秒/}).count()>=5);
+                assert.equal(await history.locator('li').filter({hasText:'ファイル'}).count(),1);
+                console.log('PASS 3 profiles, two-way relay and persistent per-peer QR/file history');
+                return;
+            }
             for(const p of pages)await p.evaluate(async text=>{
                 const open=indexedDB.open('RadTestLocal');
                 const db=await new Promise(resolve=>{open.onsuccess=()=>resolve(open.result);});

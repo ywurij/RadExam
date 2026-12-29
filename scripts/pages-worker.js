@@ -16,7 +16,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('message', event => {
     if (event.data === 'release') event.ports[0]?.postMessage({
-        build:VERSION.slice(0,12), notes:'大容量のQR同期に対応し、画像転送の進捗表示と切断後の再利用を追加しました。'
+        build:VERSION.slice(0,12), notes:'核医学専門医試験の巻末図を表示するためのPDFを直接同期に追加しました。'
     });
     if (event.data === 'activate') event.waitUntil(self.skipWaiting());
 });

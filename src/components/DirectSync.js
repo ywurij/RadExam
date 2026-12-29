@@ -218,7 +218,7 @@ export default function DirectSync(){
                     setNotice('登録済みの端末を確認しました。差分を同期しています…');
                     if(!isMobileTarget) run(async()=>{
                         try{
-                            const blob=await request(other.id,rtc.key,other.id,true,other.bulk,setNotice);
+                            const blob=await request(other.id,rtc.key,other.id,true,other.bulk,setNotice,other.appendix);
                             if(link.current===rtc) await deliver(blob,false);
                         }catch(error){
                             rtc.close();setReady(false);setCode('');throw error;
@@ -235,7 +235,7 @@ export default function DirectSync(){
                 setKnown(await peers());
                 setReady(false);setCompleted(true);
             },
-            fail:e=>{if(link.current!==rtc)return;setEntry(null);setReady(false);setCode('');setNotice(e.message+'　この画面のままQRを再表示して再接続すると、検証済みの画像を最大10分間再利用できます。');}
+            fail:e=>{if(link.current!==rtc)return;setEntry(null);setReady(false);setCode('');setNotice(e.message+'　この画面のままQRを再表示して再接続すると、検証済みの画像を含むデータを最大10分間再利用できます。');}
         });
         link.current=rtc;
         try{
@@ -281,23 +281,24 @@ export default function DirectSync(){
         setNotice(key?'この端末で許可しました。相手側でも許可すると次回から自動同期します。':'自動同期を解除しました。');
     }
     return <section id="direct-sync" className={styles.box}>
-        <h2>直接同期 <small>ベータ</small></h2>
-        <details><summary>同期範囲と注意点</summary><p>問題・画像・正解・解説・演習履歴・中断履歴を双方向で共有します。元のPDFは含みません。削除は伝わらず、相手に残った項目が復元されることがあります。</p></details>
-        {known.some(p=>p.time) && <details>
-            <summary>最終同期　{new Date(known.find(p=>p.time).time).toLocaleString('ja-JP')}</summary>
-            {known.filter(p=>p.time).map(p=><p key={p.id}>{endpoint(p)}　{new Date(p.time).toLocaleString('ja-JP')}
-                {p.automatic && <button type="button" disabled={busy||ready||!!code} onClick={()=>run(()=>permission(p.id,null))}>自動同期を解除</button>}</p>)}
+        <h2>直接同期</h2>
+        <small>自分の端末同士で使用してください。核医学の巻末図が参照するPDFも同期します。初回はバックアップを保存し、同期中は編集やクラウド同期を控えてください。</small>
+        {known.some(p=>p.time||p.unconfirmed) && <details className={styles.history}>
+            <summary>最終同期　{known.find(p=>p.time) ? new Date(known.find(p=>p.time).time).toLocaleString('ja-JP') : '完了未確認'}　／　同期履歴</summary>
+            <small>各端末の直近10回分。件数は問題・画像・演習履歴などを含みます。QRの所要時間は依頼作成から返信の反映までです。</small>
+            {known.filter(p=>p.time||p.unconfirmed).map(p=><section key={p.id}>
+                <strong>{endpoint(p)}</strong>
+                <p>{p.automatic?'この端末で自動同期を許可済み':'手動確認'}　{p.time && new Date(p.time).toLocaleString('ja-JP')}</p>
+                {p.unconfirmed && <p className={styles.pending}>{new Date(p.unconfirmed.time).toLocaleString('ja-JP')}　{p.unconfirmed.via}・返信作成済み（相手の反映は未確認）</p>}
+                {!!p.history?.length && <ol>{p.history.map((item,i)=><li key={item.time+'-'+i}>
+                    <time>{new Date(item.time).toLocaleString('ja-JP')}</time>
+                    <span>{item.via}　送信 {item.sent??'—'}件 ／ 受信 {item.received}件{item.seconds!=null && '　'+item.seconds+'秒'}</span>
+                </li>)}</ol>}
+                {p.automatic && <button type="button" disabled={busy||ready||!!code||!!entry} onClick={()=>run(()=>permission(p.id,null))}>自動同期を解除</button>}
+            </section>)}
         </details>}
-         {self && <details className={styles.names}>
-            <summary>この端末　{endpoint(self)}　／　名前を編集</summary>
-            <fieldset disabled={busy||ready||!!entry||!!code}>
-                <NameForm local peer={self} save={(id,value)=>run(()=>saveName(id,value))}/>
-                {known.map(p=><NameForm key={p.id} peer={p} save={(id,value)=>run(()=>saveName(id,value))}/>)}
-            </fieldset>
-            <small>名前は接続相手に表示されます。同名の場合はIDも確認してください。</small>
-        </details>}
-        <details><summary>転送上限とバックアップ</summary><small>新版同士のQR同期は片道1 GiBまで（画像1枚32 MiB、画像以外64 MiB）。旧版との同期・ファイルは256 MiB、モバイル共有は変換前32 MiBまで。</small>
-        <p>最初に両端末でバックアップを保存し、同期中は編集やクラウド同期を控えてください。</p></details>
+        <p className={styles.guide}>{fileMode?'AirDropやQuick Shareで暗号化したファイルを往復します。':isMobileTarget?
+            '同じWi-FiでPCのQRコードを読み取ります。':'同じWi-Fiに接続したスマートフォンやタブレットでQRコードを読み取ります。'}</p>
         <div>{[['qr','同じLANでQR接続'],['file','ファイル共有']].map(([id,name])=>
             <button key={id} type="button" disabled={busy||id===mode} aria-pressed={mode===id}
                 onClick={()=>{reset();setMode(id);}}>{name}</button>)}</div>
@@ -354,17 +355,29 @@ export default function DirectSync(){
                 <p>自分の端末であることを確認してください。両端末で許可すると、競合のない差分は次回から自動で反映されます。</p>
                 <button type="button" onClick={()=>run(()=>permission(peer.id,peer.key))}>{displayPeer(peer)} との自動同期を許可</button>
             </div>}
+            {ready && peer && !peer.appendix && <p>巻末図PDFを同期するには両端末を更新してください。</p>}
             {ready && !auto && !sent && !isMobileTarget && <>{destination}
                 {!target && <p>全件を送ります。接続した端末の名前とIDを確認してください。</p>}
-                <button type="button" onClick={()=>run(async()=>deliver(await request(target,link.current.key,peer.id,false,peer.bulk,setNotice),false))}>接続先に送信</button>
+                <button type="button" onClick={()=>run(async()=>deliver(await request(target,link.current.key,peer.id,false,peer.bulk,setNotice,peer.appendix),false))}>接続先に送信</button>
             </>}
         </>)}
         </fieldset>
-        {/^画像(送信|受信)中/.test(notice) && <progress aria-label="画像転送" max="100" value={Number(notice.match(/(\d+)%/)?.[1]||0)} style={{width:'100%'}}/>}
+        {/^画像・PDF(送信|受信)中/.test(notice) && <progress aria-label="画像・PDF転送" max="100" value={Number(notice.match(/(\d+)%/)?.[1]||0)} style={{width:'100%'}}/>}
         <p role="status">{notice}</p>
         {entry && <DirectReview key={entry.msg.id+'-'+(entry.revision||0)} entry={entry} choices={choices} setChoices={setChoices}
             localName={endpoint(self||identity())} remoteName={displayPeer({id:entry.msg.from,name:cleanName(entry.msg.name)})}
             busy={busy} onApply={()=>run(()=>commit(entry,choices))}/>}
         <button type="button" disabled={busy} onClick={reset}>閉じてリセット</button>
+         {self && <details className={styles.names}>
+            <summary>この端末　{endpoint(self)}　／　名前を編集</summary>
+            <fieldset disabled={busy||ready||!!entry||!!code}>
+                <NameForm local peer={self} save={(id,value)=>run(()=>saveName(id,value))}/>
+                {known.map(p=><NameForm key={p.id} peer={p} save={(id,value)=>run(()=>saveName(id,value))}/>)}
+            </fieldset>
+            <small>名前は接続相手に表示されます。同名の場合はIDも確認してください。</small>
+        </details>}
+        <details><summary>転送上限とバックアップ</summary><small>新版同士のQR同期は片道1 GiBまで（画像1枚32 MiB、画像・PDFを除く情報64 MiB）。旧版との同期・ファイルは256 MiB、モバイル共有は変換前32 MiBまで。</small>
+        </details>
+        <details><summary>同期範囲と注意点</summary><p>問題・画像・正解・解説・演習履歴・中断履歴を双方向で共有します。核医学の巻末図を表示するため、参照先のPDFはファイル全体を送ります。削除は伝わらず、相手に残った項目が復元されることがあります。</p></details>
     </section>;
 }

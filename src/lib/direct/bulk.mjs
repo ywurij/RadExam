@@ -1,3 +1,4 @@
+import {pdfBlock,pdfHashes,blockHash} from './pdfs.mjs';
 // QR only. Keep the file exchange format independent of this transport.
 import {openPacket,seal} from './protocol.mjs';
 import {fingerprint} from './fields.mjs';
@@ -15,7 +16,22 @@ function layout(msg){
     let total=0,group;
     const groups=[];
     for(const [index,[key,item]] of msg.changes.entries()){
-        if(JSON.parse(key)[0]!=='images') continue;
+        const kind=JSON.parse(key)[0];
+        if(kind==='pdfs'){
+            if(msg.appendix!==1||item.type!=='application/pdf'||!Number.isSafeInteger(item.size)||
+                item.size<=0||item.size>maxTransfer||!Array.isArray(item.parts)||
+                item.parts.length!==Math.ceil(item.size/pdfBlock)) invalid();
+            total+=item.size;
+            if(total>maxTransfer) throw Error('1回のQR同期の上限は1 GiBです。');
+            for(const [part,hash] of item.parts.entries()){
+                if(typeof hash!=='string'||hash.length!==44)invalid();
+                const offset=part*pdfBlock,size=Math.min(pdfBlock,item.size-offset);
+                groups.push({size,rows:[{index,key,type:item.type,size,offset,hash,part}]});
+            }
+            group=null;
+            continue;
+        }
+        if(kind!=='images') continue;
         const {size,type}=item;
         if(!Number.isSafeInteger(size)||size<1||size>32*MiB) throw Error('同期できる画像は1枚32 MiBまでです。');
         if(typeof type!=='string'||!/^image\/[a-z0-9.+-]{1,80}$/.test(type)||typeof msg.hashes[key]!=='string') invalid();
@@ -31,16 +47,25 @@ function layout(msg){
 }
 
 export async function prepareBulk(msg,password){
-    const {total,groups}=layout(msg);
+    const changes=[];
+    for(const [k,v] of msg.changes){
+        const desc=v instanceof Blob?{type:v.type,size:v.size}:v;
+        if(JSON.parse(k)[0]==='pdfs') desc.parts=await pdfHashes(v);
+        changes.push([k,desc]);
+    }
+    const {total,groups}=layout({...msg,changes});
     const bytes=crypto.getRandomValues(new Uint8Array(32));
     const key=await keyFor(bytes,'encrypt');
     // Each transfer gets a fresh key carried only inside the authenticated manifest.
     const manifest=await seal({...msg,imageKey:btoa(String.fromCharCode(...bytes)),
-        changes:msg.changes.map(([k,v])=>[k,v instanceof Blob?{type:v.type,size:v.size}:v])},password);
+        changes},password);
     if(manifest.size>maxManifest||manifest.size+total+groups.length*28>maxTransfer)
-        throw Error('QR同期は画像以外64 MiB、合計1 GiBまでです。');
+        throw Error('QR同期は画像・PDFを除く情報64 MiB、合計1 GiBまでです。');
     return {manifest,total,groups,async frame(index){
-        const block=new Blob(groups[index].rows.map(row=>msg.changes[row.index][1]));
+        const block=new Blob(groups[index].rows.map(row=>{
+            const source=msg.changes[row.index][1];
+            return row.part==null?source:source.slice(row.offset,row.offset+row.size);
+        }));
         const iv=crypto.getRandomValues(new Uint8Array(12));
         const encrypted=await crypto.subtle.encrypt(options(iv,index),key,await block.arrayBuffer());
         return new Blob([iv,encrypted]);
@@ -82,11 +107,19 @@ export async function startBulk(manifest,password,from,to,cache){
     if(manifest.size+total+groups.length*28>maxTransfer) invalid();
     const saved=cache.begin(from,groups);
     let index=0,done=0,reused=0;
+    const documents=new Map();
+    function assign(row,blob){
+        if(row.part==null) msg.changes[row.index][1]=blob;
+        else{
+            if(!documents.has(row.index)) documents.set(row.index,[]);
+            documents.get(row.index)[row.part]=blob;
+        }
+    }
     function advance(){
         while(index<groups.length){
             const {rows,size}=groups[index];
             if(!rows.every(row=>saved.get(row.hash))) break;
-            for(const row of rows) msg.changes[row.index][1]=saved.get(row.hash);
+            for(const row of rows) assign(row,saved.get(row.hash));
             index++;done+=size;reused+=size;
         }
         return {index,done,reused,total};
@@ -100,8 +133,9 @@ export async function startBulk(manifest,password,from,to,cache){
         let pos=0;
         for(const row of group.rows){
             const blob=block.slice(pos,pos+row.size,row.type);
-            if((await fingerprint('images',blob)).hash!==row.hash) invalid();
-            msg.changes[row.index][1]=blob;
+            const hash=row.part==null?(await fingerprint('images',blob)).hash:await blockHash(blob);
+            if(hash!==row.hash) invalid();
+            assign(row,blob);
             saved.put(row.hash,blob);
             pos+=row.size;
         }
@@ -109,6 +143,8 @@ export async function startBulk(manifest,password,from,to,cache){
         return advance();
     },finish(){
         if(index!==groups.length) invalid();
+        for(const [position,parts] of documents)
+            msg.changes[position][1]=new Blob(parts,{type:'application/pdf'});
         return msg;
     }};
 }

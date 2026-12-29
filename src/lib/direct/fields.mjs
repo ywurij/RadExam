@@ -1,3 +1,4 @@
+import {pdfHashes} from './pdfs.mjs';
 // Only storage bookkeeping is ignored. Session timestamps and array order are significant.
 export const stable = value => JSON.stringify(value, (_,item) =>
     item && typeof item === 'object' && !Array.isArray(item)
@@ -9,7 +10,7 @@ export async function digest(text) {
 }
 
 export const labels = {
-    exam:'試験名', question:'問題文', answer:'正解', options:'選択肢', optionLayout:'選択肢の配置',
+    pdfs:'巻末図PDF', exam:'試験名', question:'問題文', answer:'正解', options:'選択肢', optionLayout:'選択肢の配置',
     images:'画像・レジェンド', explanation:'解説', genre:'ジャンル', isLiked:'お気に入り',
     status:'回答の正誤', session:'中断履歴', year:'年度', questionNumber:'問題番号',
     sourcePages:'参照ページ', choices:'選択肢・正解', progress:'演習履歴', name:'試験名',
@@ -50,6 +51,10 @@ export async function fingerprint(type,value) {
     if(type==='images' && value instanceof Blob){
         if(!fingerprints.has(value)) fingerprints.set(value,imageFingerprint(value));
         return fingerprints.get(value);
+    }
+    if(type==='pdfs'){
+        const fields={pdfs:await digest(stable(await pdfHashes(value)))};
+        return {fields,hash:await digest(stable(fields))};
     }
     const groups=fieldsOf(type,value);
     const list=await Promise.all(Object.entries(groups).map(async ([k,v])=>[k,await digest(stable(v))]));

@@ -45,6 +45,8 @@ function Picture({src}){
 function Difference({entry,row,side}){
     const here=side==='local'?row.here:row.there;
     const other=side==='local'?row.there:row.here;
+    if(row.type==='pdfs')return <p>{JSON.parse(row.key)[1].split('::').slice(2).join('::')}<br/>
+        {(here.size/1048576).toFixed(2)} MiB　識別番号 {(side==='local'?entry.local.hashes:entry.msg.hashes)[row.key].slice(0,10)}</p>;
     if(row.type==='images')return <Picture src={here}/>;
     if(row.type==='exam')return <TextDiff value={here.name} other={other.name}/>;
     if(row.type==='session')return Object.keys({...here,...other}).filter(k=>stable(here[k])!==stable(other[k])).map(k=>

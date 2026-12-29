@@ -26,7 +26,7 @@ const loadPdfDocument = async blob => {
 const resolvePdf = (sourcePage, pdfFiles) => (
     pdfFiles.find(pdf => sourcePage.pdfKey && pdf.key === sourcePage.pdfKey)
     || pdfFiles.find(pdf => pdf.name === sourcePage.pdfName && Number(pdf.year) === Number(sourcePage.pdfYear))
-    || pdfFiles.find(pdf => Number(pdf.year) === Number(sourcePage.pdfYear))
+    || (!sourcePage.pdfName && !sourcePage.pdfKey && pdfFiles.find(pdf => Number(pdf.year) === Number(sourcePage.pdfYear)))
 );
 
 function SourcePageCanvas({ sourcePage, pdfRecord }) {
@@ -183,7 +183,7 @@ export default function QuestionSourcePages({ sourcePages = [], pdfFiles = [] })
                         <SourcePageCanvas key={`${sourcePage.pdfName}-${sourcePage.pageNumber}-${index}`} sourcePage={sourcePage} pdfRecord={pdfRecord} />
                     ) : (
                         <div key={`${sourcePage.pdfName}-${sourcePage.pageNumber}-${index}`} style={{ padding: '0.8rem', border: '1px solid #feb2b2', borderRadius: '0.4rem', color: 'var(--danger-text)', background: 'var(--danger-soft)' }}>
-                            元PDF「{sourcePage.pdfName}」が見つかりません（{sourcePage.pageNumber}ページ）。
+                            元PDF「{sourcePage.pdfName}」が見つかりません（{sourcePage.pageNumber}ページ）。{sourcePage.sourceType === 'nuclear-appendix' && '両端末を更新し、元PDFがあるPCと同期してください。解消しない場合は「初回・全件」で再送してください。'}
                         </div>
                     )
                 ))}

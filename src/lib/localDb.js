@@ -1,3 +1,4 @@
+import {appendixRefs} from './direct/pdfs.mjs';
 import localforage from 'localforage';
 import {
     createBackupArchiveBlob,
@@ -1625,7 +1626,7 @@ export const getLocalProgress = async () => {
  * すべてのローカルデータをエクスポート用JSONオブジェクトとして取得する
  * @returns {Promise<Object>}
  */
-export const exportAllLocalData = async ({ includePdfs = true, directBlobs = false } = {}) => {
+export const exportAllLocalData = async ({ includePdfs = true, directBlobs = false, directPdfs = false } = {}) => {
     const backup = {
         version: 4,
         timestamp: Date.now(),
@@ -1675,6 +1676,15 @@ export const exportAllLocalData = async ({ includePdfs = true, directBlobs = fal
         );
     }
 
+    if(directPdfs){
+        backup.directPdfs={};
+        for(const key of appendixRefs(backup.exams).keys()){
+            const record=await pdfStore.getItem(key);
+            if(record?.blob==null) continue; // Older mobile baselines only have page references.
+            const blob=record.blob instanceof Blob?record.blob:dataUrlToBlob(await binaryValueToDataUrl(record.blob));
+            backup.directPdfs[key]=blob.type==='application/pdf'?blob:blob.slice(0,blob.size,'application/pdf');
+        }
+    }
     if (includePdfs) {
         const pdfRecords = new Map();
         await pdfStore.iterate((value, key) => {
@@ -1847,8 +1857,15 @@ export const commitDirectData = async (before, after) => {
     const exams = changed('exams'), progress = changed('progress');
     const images = Object.entries(after.images).filter(([key,value])=>before.images[key]!==value)
         .map(([key,value])=>[key,value instanceof Blob?value:dataUrlToBlob(value)]);
+    const refs=appendixRefs(after.exams);
+    const pdfs=[];
+    for(const [key,blob] of Object.entries(after.directPdfs||{})){
+        if(before.directPdfs?.[key]===blob||!refs.has(key)) continue;
+        const metadata=refs.get(key);
+        pdfs.push([key,{...metadata,blob,type:'application/pdf',size:blob.size,updatedAt:new Date().toISOString()}]);
+    }
     const sessionsChanged = JSON.stringify(before.sessions)!==JSON.stringify(after.sessions);
-    await Promise.all([examsStore.ready(),progressStore.ready(),imageStore.ready()]);
+    await Promise.all([examsStore.ready(),progressStore.ready(),imageStore.ready(),pdfStore.ready()]);
     const db = await new Promise((resolve,reject)=>{
         const open = indexedDB.open('RadTestLocal');
         open.onerror=()=>reject(open.error);
@@ -1856,7 +1873,7 @@ export const commitDirectData = async (before, after) => {
     });
     try {
         await new Promise((resolve,reject)=>{
-            const tx=db.transaction(['custom_exams','user_progress','exam_images'],'readwrite');
+            const tx=db.transaction(['custom_exams','user_progress','exam_images','exam_pdfs'],'readwrite');
             tx.oncomplete=resolve;
             tx.onabort=()=>reject(tx.error || Error('同期中にデータが変更されました。再度お試しください。'));
             if (JSON.stringify(getLocalResumableSessions())!==JSON.stringify(before.sessions)) {
@@ -1876,6 +1893,7 @@ export const commitDirectData = async (before, after) => {
                 }
             }
             try {
+                for (const [key,record] of pdfs) tx.objectStore('exam_pdfs').put(record,key);
                 for (const [key,blob] of images) tx.objectStore('exam_images').put(blob,key);
             } catch(error) {
                 tx.abort();
@@ -1885,6 +1903,10 @@ export const commitDirectData = async (before, after) => {
     } finally { db.close(); }
     await recordSyncChangesSafely([
         ...exams.flatMap(([key,exam])=>buildExamSyncChanges(before.exams[key],exam)),
+        ...pdfs.map(([key,record])=>buildUpsertSyncChangeInput({
+            entityType:SYNC_ENTITY_TYPES.PDF,entityId:key,previousValue:{},nextValue:record,
+            fields:['examId','year','name','type','size'],blobRefs:[{kind:SYNC_ENTITY_TYPES.PDF,localKey:key}],
+        })),
         ...progress.map(([key,value])=>buildUpsertSyncChangeInput({
             entityType:SYNC_ENTITY_TYPES.PROGRESS,entityId:key,
             previousValue:before.progress[key]||{}, nextValue:value,

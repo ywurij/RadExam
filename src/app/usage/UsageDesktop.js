@@ -255,6 +255,14 @@ export default function UsagePage() {
                 <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.92rem' }}>「データ管理 / バックアップ」で試験の「編集」を選ぶと、問題追加・削除を含めて年度単位で修正できます。編集欄と登録元PDFは左右2ペインで表示され、選択中の問題をPDFと見比べながら修正・画像切り抜きができます。</p>
             </div>
 
+            <h2>端末間同期</h2>
+            <ol style={{ lineHeight: 1.8, marginBottom: '2rem' }}>
+                <li>PCとモバイルを同じWi-Fiにつなぎ、両方のホームから「端末間同期」を開きます。</li>
+                <li>PCで「QRコードを表示」を押し、モバイルで読み取ります。初回は相手を確認してPCから送信し、モバイルで反映して返信、PCで反映します。</li>
+                <li>両方で「自動同期を許可」を押すと、次回のQR接続から差分を自動で同期できます。「最終同期」で相手ごとの履歴と所要時間を確認できます。</li>
+                <li>同じWi-Fiを使えない場合は「ファイル共有」で依頼と返信を往復できます。核医学の巻末図が参照するPDFはファイル全体を同期します。端末での削除も相手に伝わりません。</li>
+            </ol>
+
             <h2 style={{ fontSize: '1.4rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '1.2rem' }}>☁️ クラウド同期</h2>
             <div style={{ background: 'var(--surface-raised)', border: '1px solid var(--border-color)', borderRadius: '0.75rem', padding: '1.4rem', marginBottom: '2.5rem' }}>
                 <p style={{ margin: '0 0 1rem', color: 'var(--text-secondary)', fontSize: '0.92rem' }}>

@@ -1,3 +1,5 @@
+import {appendixRefs,pdfDataUrl} from './pdfs.mjs';
+import {dataUrlToBlob} from '../dataUrl.mjs';
 import {stable, digest, fingerprint, fieldPlan, resolveFields} from './fields.mjs';
 import { unpackFile } from './share.mjs';
 import { encryptBackupBlob, decryptBackupBlob } from '../backupEncryption.mjs';
@@ -22,6 +24,11 @@ export async function snapshot(data,report) {
     for (const type of ['images','progress']) {
         for (const [id,value] of Object.entries(data[type])) add([type,id],value);
     }
+    if(data.directPdfs){
+        for(const id of appendixRefs(data.exams).keys()){
+            if(Object.hasOwn(data.directPdfs,id)) add(['pdfs',id],data.directPdfs[id]);
+        }
+    }
     for (const s of data.sessions) add(['session',String(s.id)],s);
     const hashes = {}, fields = {};
     const keys=Object.keys(values);
@@ -35,11 +42,11 @@ export async function snapshot(data,report) {
         }));
     }
     for(const [i,key] of blobs.entries()){
-        const fp=await fingerprint('images',values[key]);
+        const fp=await fingerprint(JSON.parse(key)[0],values[key]);
         hashes[key]=fp.hash;fields[key]=fp.fields;
-        if(i%20===0||i===blobs.length-1) report?.('画像の差分を確認中 '+(i+1)+' / '+blobs.length+' 枚');
+        if(i%20===0||i===blobs.length-1) report?.('画像・PDFの差分を確認中 '+(i+1)+' / '+blobs.length+' 件');
     }
-    return {values,hashes,fields};
+    return {values,hashes,fields,...(data.directPdfs?{appendix:1}:{})};
 }
 
 export function packet(local, from, to, base = {}, replyTo = null, name = '') {
@@ -48,7 +55,7 @@ export function packet(local, from, to, base = {}, replyTo = null, name = '') {
     // Baselines travel only for changed records. A reply uses the saved pending request.
     const prior=Object.fromEntries(changes.filter(([key])=>!replyTo && base.fields?.[key])
         .map(([key])=>[key,base.fields[key]]));
-    return {format:'radexam-sync-2',id:crypto.randomUUID(),from,to,replyTo,name,
+    return {format:'radexam-sync-2',...(local.appendix?{appendix:1}:{}),id:crypto.randomUUID(),from,to,replyTo,name,
         hashes:local.hashes,base:replyTo ? {} : hashes,prior,changes};
 }
 
@@ -60,7 +67,15 @@ export async function legacyReply(result,from,msg){
 }
 
 export async function seal(message, password) {
-    const plain = new Blob([JSON.stringify(message)]);
+    // File exchange encodes only changed PDFs. QR manifests already contain descriptors.
+    const changes=[];
+    let estimated=0;
+    for(const [key,value] of message.changes){
+        estimated+=value instanceof Blob ? Math.ceil(value.size/3)*4 : typeof value==='string'?value.length:0;
+        if(estimated>limit-65536) throw Error('ファイルの上限を超えます。QR同期を利用してください。');
+        changes.push([key,value instanceof Blob?await pdfDataUrl(value):value]);
+    }
+    const plain = new Blob([JSON.stringify({...message,changes})]);
     if (plain.size > limit-65536) throw Error('同期データが大きすぎます（上限256 MiB）。');
     return encryptBackupBlob(plain,password);
 }
@@ -68,10 +83,19 @@ export async function seal(message, password) {
 export async function openPacket(blob,password) {
     if (blob.size>limit) invalid();
     const plain = await decryptBackupBlob(await unpackFile(blob),password);
-    return JSON.parse(await plain.text(), (key,value)=>{
+    const message=JSON.parse(await plain.text(), (key,value)=>{
         if (key && !safe(key)) invalid();
         return value;
     });
+    if(!Array.isArray(message?.changes))invalid();
+    for(const pair of message.changes){
+        if(!Array.isArray(pair)||typeof pair[0]!=='string') invalid();
+        if(JSON.parse(pair[0])[0]==='pdfs' && typeof pair[1]==='string'){
+            if(!pair[1].startsWith('data:application/pdf;base64,')) invalid();
+            pair[1]=dataUrlToBlob(pair[1]);
+        }
+    }
+    return message;
 }
 
 export async function inspect(local, message, device, pending) {
@@ -98,8 +122,9 @@ export async function inspect(local, message, device, pending) {
         const parts=JSON.parse(key);
         if (!Array.isArray(parts)||!parts.every(safe)||JSON.stringify(parts)!==key) invalid();
         const [type,k,q]=parts;
-        if (!['exam','question','images','progress','session'].includes(type)||
+        if (!['exam','question','images','pdfs','progress','session'].includes(type)||
             parts.length!==(type==='question'?3:2)||incoming.has(key)) invalid();
+        if(type==='pdfs' && (legacy||message.appendix!==1||!(value instanceof Blob))) invalid();
         if (type==='images' ? !(value instanceof Blob) && (typeof value!=='string'||!/^data:image\/[\w.+-]+;base64,/i.test(value)) : !object(value)) invalid();
         if (type==='question' && (value.id==null||String(value.id)!==q||
             (value.images!=null && (!Array.isArray(value.images)||value.images.some(image=>!object(image)))))) invalid();
@@ -152,6 +177,7 @@ export async function inspect(local, message, device, pending) {
 
 export function merge(data,local,plan,choices) {
     const exams={...data.exams}, progress={...data.progress}, images={...data.images};
+    const docs={...data.directPdfs};
     const sessions=new Map(data.sessions.map(s=>[String(s.id),s]));
     const touched=new Map();
     for (const [key,record] of plan.records) {
@@ -161,6 +187,7 @@ export function merge(data,local,plan,choices) {
         if (type==='session') sessions.set(k,value);
         if (type==='progress') progress[k]=value;
         if (type==='images') images[k]=value;
+        if (type==='pdfs') docs[k]=value;
         if (type==='exam') exams[k]={...exams[k],id:value.id,name:value.name,questions:exams[k]?.questions||[]};
         if (type==='question') {
             if (!touched.has(k)) touched.set(k,new Map((exams[k]?.questions||[]).map(v=>[String(v.id),v])));
@@ -172,5 +199,10 @@ export function merge(data,local,plan,choices) {
         exams[k]={...exams[k],questions:[...questions.values()]};
     }
     if (sessions.size>4) throw Error('中断履歴が合計4件を超えます。不要な履歴を整理してください。');
-    return {...data,exams,progress,images,sessions:[...sessions.values()]};
+    const result={...data,exams,progress,images,sessions:[...sessions.values()]};
+    if(data.directPdfs||Object.keys(docs).length){
+        const refs=appendixRefs(exams);
+        result.directPdfs=Object.fromEntries(Object.entries(docs).filter(([k])=>refs.has(k)));
+    }
+    return result;
 }
