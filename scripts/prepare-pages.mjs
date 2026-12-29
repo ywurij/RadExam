@@ -14,6 +14,10 @@ const meta = `<meta http-equiv="Content-Security-Policy" content="${policy}"><me
 // Next copies all of public/, including the Vercel worker. Fail closed on unexpected files.
 const manifest = JSON.parse(readFileSync('public/manifest.json'));
 for (const key of ['id', 'start_url', 'scope']) manifest[key] = mobileBasePath + '/';
+manifest.share_target = {
+    action: mobileBasePath + '/receive/', method: 'POST', enctype: 'multipart/form-data',
+    params: { files: [{ name: 'sync', accept: ['.radexamsync', 'application/octet-stream', 'text/plain', '.txt'] }] },
+};
 for (const icon of manifest.icons) icon.src = mobileBasePath + icon.src;
 writeFileSync('out/manifest.json', JSON.stringify(manifest, null, 2));
 

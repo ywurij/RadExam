@@ -94,8 +94,25 @@ export default function DirectSync(){
     const [output,setOutput]=useState(null);
     const [entry,setEntry]=useState(null);
     const [choices,setChoices]=useState({});
+    const [incoming,setIncoming]=useState(null);
+    const [waiting,setWaiting]=useState(false);
     const [sent,setSent]=useState(false);
     useEffect(()=>{
+        if(isMobileTarget && location.hash.startsWith('#receive-')){
+            const token=location.hash.slice(9);
+            history.replaceState(history.state,'',location.pathname+location.search);
+            setMode('file');
+            const channel=new MessageChannel();
+            const finish=file=>{
+                channel.port1.close();
+                setIncoming(file);
+                setNotice(file?'共有ファイルを受け取りました。':'受信できませんでした。同期ファイルを手動で選択してください。');
+                document.getElementById('direct-sync')?.scrollIntoView();
+            };
+            const timer=setTimeout(()=>finish(null),5000);
+            channel.port1.onmessage=e=>{clearTimeout(timer);finish(e.data);};
+            navigator.serviceWorker.controller?.postMessage({takeSync:token},[channel.port2]);
+        }
         peers().then(list=>{setKnown(list);setSelf(identity());}).catch(e=>setNotice(e.message));
         window.radexamDirect?.signal('list').then(list=>{
             setAddresses(list);setIp(list[0]||'');
@@ -104,7 +121,25 @@ export default function DirectSync(){
         window.addEventListener('pagehide',end);
         return ()=>{end();window.removeEventListener('pagehide',end);};
     },[]);
+    useEffect(()=>{
+        if(!waiting || busy || entry) return;
+        let stopped=false,timer;
+        async function poll(){
+            try{
+                const bytes=await window.radexamDirect.inbox('poll');
+                if(stopped) return;
+                if(!bytes){timer=setTimeout(poll,1200);return;}
+                setWaiting(false);
+                await run(()=>receive(new Blob([bytes]),password,null,waiting));
+            }catch(e){
+                if(!stopped){setWaiting(false);setNotice(e.message);}
+            }
+        }
+        timer=setTimeout(poll,1000);
+        return ()=>{stopped=true;clearTimeout(timer);};
+    },[waiting,busy,entry,password]);
     function reset(){
+        setWaiting(false);setIncoming(null);
         link.current?.close();link.current=null;setPeer(null);receipt.current=null;
         setReady(false);setCode('');setNotice('');setEntry(null);setOutput(null);
         setPassword('');setChoices({});setSent(false);setTarget('');
@@ -115,10 +150,13 @@ export default function DirectSync(){
         try{await fn();}catch(e){setNotice(e.message);}
         finally{setBusy(false);}
     }
-    async function receive(blob,key,connected){
+    async function receive(blob,key,connected,kind){
+        setWaiting(false);
         setBusy(true);setNotice('受信内容を確認中…');
         try{
             const next=await preview(blob,key,connected);
+            if(kind && Boolean(next.msg.replyTo)!==(kind==='reply')) throw Error('依頼・返信の種類が違います。');
+            setIncoming(null);
             setEntry(next);setChoices({});setOutput(null);setNotice('内容を確認して反映してください。');
         }finally{setBusy(false);}
     }
@@ -148,7 +186,7 @@ export default function DirectSync(){
             setNotice('接続準備中…');
             const result=scanned?await rtc.join(scanned):await rtc.host(ip);
             setCode(result);
-            setNotice(scanned?'接続後、新しいタブを閉じて戻ってください。':'3分以内に自分の端末だけで読み取ってください。');
+            setNotice(scanned?'接続情報の受理後、タブが自動で閉じない場合は手動で戻ってください。':'3分以内に自分の端末だけで読み取ってください。');
         }catch(e){rtc.close();throw e;}
     }
     async function deliver(blob,reply){
@@ -175,7 +213,7 @@ export default function DirectSync(){
             </option>)}
         </select>
     </label>;
-    return <section className={styles.box}>
+    return <section id="direct-sync" className={styles.box}>
         <h2>直接同期 <small>ベータ</small></h2>
         <p>問題・画像・正解・解説・演習履歴・中断履歴を双方向で共有します。元のPDFは含みません。削除は伝わらず、相手に残った項目が復元されることがあります。</p>
          {self && <details className={styles.names}>
@@ -195,16 +233,28 @@ export default function DirectSync(){
         {!entry && (fileMode ? <>
             <p>両端末で同じパスワードを入力します。送信元だけで依頼を作成し、受信側で反映後に返信を送り返してください。新しい依頼を作ると前の返信は無効になります。</p>
             <label>同期パスワード（12文字以上）
-                <input type="password" autoComplete="off" value={password} onChange={e=>setPassword(e.target.value)}/>
+                <input type="password" disabled={!!waiting} autoComplete="off" value={password} onChange={e=>setPassword(e.target.value)}/>
             </label>
+            {incoming && <button type="button" disabled={password.length<12}
+                onClick={()=>run(()=>receive(incoming,password))}>受信内容を確認　{incoming.name}</button>}
             {destination}
-            <button type="button" disabled={password.length<12} onClick={()=>run(async()=>{
+            <button type="button" disabled={!!waiting||!!incoming||password.length<12} onClick={()=>run(async()=>{
                 setOutput(null);await deliver(await request(target,password),false);
             })}>依頼ファイルを作成</button>
             {output && <Download key={output.name} file={output} report={setNotice}/>}
+            {!isMobileTarget && typeof window!=='undefined' && window.radexamDirect?.inbox && <div>
+                <p>送信前に待機を開始すると、3分間「ダウンロード」に新しく届いた同期ファイルを自動で開きます。反映前に内容をご確認ください。</p>
+                {waiting ? <button type="button" onClick={()=>{setWaiting(false);setNotice('待機を停止しました。');}}>受信待機を停止</button> :
+                    ['request','reply'].map(kind=><button key={kind} type="button" disabled={password.length<12}
+                        onClick={()=>run(async()=>{
+                            await window.radexamDirect.inbox(kind);
+                            setWaiting(kind);setNotice('AirDropの受信待機中…');
+                        })}>{kind==='request'?'依頼':'返信'}の受信を待つ</button>)}
+            </div>}
+            {isMobileTarget && <p>Androidで受信したファイルの共有先にRadExamがあれば、直接ここに渡せます。</p>}
             <p>ファイル選択は受信用です。依頼は相手の端末で、返信は依頼を作った端末で読み込みます。</p>
             <label>依頼・返信ファイルを読み込む
-                <input type="file" disabled={password.length<12} onChange={e=>{
+                <input type="file" disabled={!!waiting||password.length<12} onChange={e=>{
                     const input=e.target,file=input.files[0];
                     if(file)run(()=>receive(file,password).finally(()=>{input.value='';}));
                 }}/>

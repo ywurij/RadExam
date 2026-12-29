@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('radexamDisplay', {
 
 contextBridge.exposeInMainWorld('radexamDirect', {
   ...(process.platform === 'darwin' ? {
+    inbox: action => ipcRenderer.invoke('direct:inbox', action),
     share: (name, bytes) => ipcRenderer.invoke('direct:share', name, bytes),
   } : {}),
   signal: (operation, ip, offer) => ipcRenderer.invoke('direct:signal', operation, ip, offer),

@@ -2,6 +2,19 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 
 module.exports = function registerShare({ app, BrowserWindow, ShareMenu, ipcMain }, check) {
+    let session;
+    ipcMain.handle('direct:inbox', async (event, action) => {
+        check(event);
+        if (event.senderFrame !== event.sender.mainFrame) throw Error('受信できません。');
+        if (action === 'request' || action === 'reply') {
+            const poll = await require('./inbox.cjs')(app.getPath('downloads'), action);
+            session = {poll, owner:event.sender, until:Date.now()+180000};
+            return;
+        }
+        if (action !== 'poll' || session?.owner !== event.sender || Date.now() >= session.until)
+            throw Error('受信待機を終了しました。もう一度開始するかファイルを選択してください。');
+        return session.poll();
+    });
     const menus = new Set();
     ipcMain.handle('direct:share', async (event, name, bytes) => {
         check(event);

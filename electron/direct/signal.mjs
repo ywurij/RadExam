@@ -60,9 +60,11 @@ export async function signal(host, origin, ttl = 180000) {
             value.sdp = value.sdp.replace(/^a=candidate:.*? [\w-]+\.local \d+ typ host.*$/gm,
                 line => line + '\r\n' + line.replace(/[\w-]+\.local/,ip));
             answer = value;
-            res.setHeader('Content-Type','text/plain; charset=utf-8');
+            res.setHeader('Content-Type','text/html; charset=utf-8');
+            res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
             res.setHeader('Referrer-Policy','no-referrer');
-            send(navigation ? 200 : 204,'接続情報を受信しました。このタブを閉じ、同期画面に戻ってください。');
+            if (navigation) send(200,'<!doctype html><meta name="viewport" content="width=device-width"><title>RadExam</title>接続情報を受信しました。自動で閉じない場合は、このタブを閉じて同期画面に戻ってください。<script>window.close()</script>');
+            else send(204);
             server.close();
         } catch { send(400); }
     });
