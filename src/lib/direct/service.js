@@ -1,3 +1,4 @@
+import {prepareBulk} from './bulk.mjs';
 import localforage from 'localforage';
 import { exportAllLocalData, prepareDirectData, commitDirectData } from '../localDb';
 import { refreshLocalExamData } from '../data';
@@ -5,7 +6,7 @@ import { snapshot, packet, inspect, merge, seal, openPacket, legacyReply } from 
 import { isMobileTarget } from '../appTarget';
 
 const store=localforage.createInstance({name:'RadExamDirect',storeName:'peers'});
-const read=()=>exportAllLocalData({includePdfs:false});
+const read=(directBlobs=false)=>exportAllLocalData({includePdfs:false,directBlobs});
 export const device=()=>{
     const key='radexam.direct.id';
     if (!localStorage.getItem(key)) localStorage.setItem(key,crypto.randomUUID());
@@ -38,9 +39,9 @@ export async function peers(){
 }
 const lock=fn=>navigator.locks ? navigator.locks.request('radexam-direct',fn) : fn();
 
-export function request(to,password,connected=null,automatic=false){
+export function request(to,password,connected=null,automatic=false,bulk=false,report){
     return lock(async()=>{
-        const local=await snapshot(await read());
+        const local=await snapshot(await read(bulk),report);
         const saved=to ? await store.getItem('peer:'+to) : null;
         if(automatic && (saved?.version!==2 || !Object.keys(saved.hashes).length)){
             throw Error('同期履歴がありません。手動で全件を確認してください。');
@@ -48,20 +49,21 @@ export function request(to,password,connected=null,automatic=false){
         if(connected && to && connected!==to) throw Error('接続先と送信先が異なります。');
         const msg=packet(local,device(),connected||to||null,saved?.version===2?saved:{},null,identity().name);
         if(saved?.receipt) msg.receipt=saved.receipt;
-        const blob=await seal(msg,password);
+        const blob=await (bulk?prepareBulk:seal)(msg,password);
         await store.setItem('pending',{id:msg.id,to:msg.to,hashes:msg.hashes,fields:local.fields});
         return blob;
     });
 }
-export async function preview(blob,password,connected=null){
-    const msg=await openPacket(blob,password);
+export async function preview(blob,password,connected=null,report){
+    const bulk=!!connected && !(blob instanceof Blob);
+    const msg=bulk?blob:await openPacket(blob,password);
     if(connected && msg.from!==connected) throw Error('接続相手が一致しません。');
     if (await store.getItem('seen:'+msg.id)) throw Error('このデータは反映済みです。新しい依頼を作成してください。');
-    const data=await read();
-    const local=await snapshot(data);
+    const data=await read(bulk);
+    const local=await snapshot(data,report);
     const pending=msg.replyTo ? await store.getItem('pending') : null;
     const plan=await inspect(local,msg,device(),pending);
-    return {msg,data,local,plan,password,pending};
+    return {msg,data,local,plan,password,pending,bulk,report};
 }
 
 async function confirmed(id,name,hashes,fields,receipt=null){
@@ -76,7 +78,7 @@ export async function confirmTransfer(id,requestId){
         await store.removeItem('sent:'+id);
     });
 }
-export function applyPreview({msg,data,local,plan,password,pending},choices,onRecheck){
+export function applyPreview({msg,data,local,plan,password,pending,bulk,report},choices,onRecheck){
     return lock(async()=>{
         if (await store.getItem('seen:'+msg.id) ||
             (msg.replyTo && (await store.getItem('pending'))?.id!==msg.replyTo)) throw Error('この同期は終了しています。');
@@ -84,9 +86,9 @@ export function applyPreview({msg,data,local,plan,password,pending},choices,onRe
         const result=await snapshot(after);
         const response=msg.replyTo ? null : plan.legacy ? await legacyReply(result,device(),msg)
             : packet(result,device(),msg.from,msg.hashes,msg.id,identity().name);
-        const reply=response ? await seal(response,password) : null;
-        const fresh=await read();
-        const current=await snapshot(fresh);
+        const reply=response ? await (bulk?prepareBulk:seal)(response,password) : null;
+        const fresh=await read(bulk);
+        const current=await snapshot(fresh,report);
         const differs=(a,b)=>Object.keys(a).length!==Object.keys(b).length ||
             Object.keys(a).some(key=>a[key]!==b[key]);
         if (differs(current.hashes,local.hashes)) {
@@ -96,7 +98,7 @@ export function applyPreview({msg,data,local,plan,password,pending},choices,onRe
                 if(!item.side && choices[item.id] && local.fields[item.key]?.[item.field]===current.fields[item.key]?.[item.field]
                     && item.field!=='images') kept[item.id]=choices[item.id];
             }
-            onRecheck?.({data:fresh,local:current,plan:revised,msg,password,pending},kept);
+            onRecheck?.({data:fresh,local:current,plan:revised,msg,password,pending,bulk,report},kept);
             throw Object.assign(Error('確認中の変更を再比較しました。未選択の項目と反映内容をご確認ください。'),{rechecked:true});
         }
         if (differs(result.hashes,local.hashes)) {

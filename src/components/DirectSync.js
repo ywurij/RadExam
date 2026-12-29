@@ -8,6 +8,7 @@ import {QRCodeSVG} from 'qrcode.react';
 import {isMobileTarget} from '@/lib/appTarget';
 import {canApply} from "@/lib/direct/trust.mjs";
 import {signingKeys,trusted,allowAuto,request,preview,applyPreview,peers,identity,rename,cleanName,confirmTransfer} from '@/lib/direct/service';
+import {retryCache} from '@/lib/direct/bulk.mjs';
 import {connection} from '@/lib/direct/rtc.mjs';
 import styles from './DirectSync.module.scss';
 
@@ -79,6 +80,7 @@ function Download({file,report}){
 }
 export default function DirectSync(){
     const link=useRef(null);
+    const [cache]=useState(retryCache);
     const verified=useRef(null);
     const [completed,setCompleted]=useState(false);
     const [manual,setManual]=useState(false);
@@ -123,10 +125,10 @@ export default function DirectSync(){
         window.radexamDirect?.signal('list').then(list=>{
             setAddresses(list);setIp(list[0]||'');
         }).catch(e=>setNotice(e.message));
-        const end=()=>{link.current?.close();link.current=null;};
+        const end=()=>{link.current?.close();link.current=null;cache.clear();};
         window.addEventListener('pagehide',end);
         return ()=>{end();window.removeEventListener('pagehide',end);};
-    },[]);
+    },[cache]);
     const openInboxFile=useEffectEvent(bytes=>run(()=>receive(new Blob([bytes]),password,null,waiting)));
     useEffect(()=>{
         if(!waiting || busy || entry) return;
@@ -150,7 +152,8 @@ export default function DirectSync(){
         document.documentElement.dataset.directSync='active';
         return ()=>{delete document.documentElement.dataset.directSync;};
     },[busy,ready,code,waiting,entry,output,incoming]);
-    function reset(){
+    function reset(keepImages=false){
+        if(keepImages!==true) cache.clear();
         setWaiting(false);setIncoming(null);verified.current=null;setAuto(false);setCompleted(false);
         link.current?.close();link.current=null;setPeer(null);receipt.current=null;
         setReady(false);setCode('');setNotice('');setEntry(null);setOutput(null);
@@ -176,7 +179,7 @@ export default function DirectSync(){
         setWaiting(false);
         setBusy(true);setNotice('受信内容を確認中…');
         try{
-            const next=await preview(blob,key,connected);
+            const next=await preview(blob,key,connected,setNotice);
             if(connected){
                 if(connected!==verified.current?.id || !!next.msg.replyTo===isMobileTarget) throw Error('同期相手または送信方向が一致しません。');
                 if(canApply(next,verified.current.automatic,isMobileTarget)){
@@ -198,11 +201,11 @@ export default function DirectSync(){
         setSelf(identity());setKnown(await peers());setNotice('表示名を保存しました。');
     }
     async function connect(scanned){
-        reset();
+        reset(true);
         if(document.documentElement.dataset.cloudSync) throw Error('クラウド同期の確認が終わってから接続してください。');
         const keys=await signingKeys().catch(()=>null);
         const rtc=connection({
-            keys,trusted:other=>!manual && trusted(other),
+            cache,keys,trusted:other=>!manual && trusted(other),
             receive,status:setNotice,self:identity(),
             ready:other=>{
                 if(link.current!==rtc) return;
@@ -215,7 +218,7 @@ export default function DirectSync(){
                     setNotice('登録済みの端末を確認しました。差分を同期しています…');
                     if(!isMobileTarget) run(async()=>{
                         try{
-                            const blob=await request(other.id,rtc.key,other.id,true);
+                            const blob=await request(other.id,rtc.key,other.id,true,other.bulk,setNotice);
                             if(link.current===rtc) await deliver(blob,false);
                         }catch(error){
                             rtc.close();setReady(false);setCode('');throw error;
@@ -232,7 +235,7 @@ export default function DirectSync(){
                 setKnown(await peers());
                 setReady(false);setCompleted(true);
             },
-            fail:e=>{if(link.current!==rtc)return;setEntry(null);setReady(false);setCode('');setNotice(e.message);}
+            fail:e=>{if(link.current!==rtc)return;setEntry(null);setReady(false);setCode('');setNotice(e.message+'　この画面のままQRを再表示して再接続すると、検証済みの画像を最大10分間再利用できます。');}
         });
         link.current=rtc;
         try{
@@ -293,7 +296,7 @@ export default function DirectSync(){
             </fieldset>
             <small>名前は接続相手に表示されます。同名の場合はIDも確認してください。</small>
         </details>}
-        <details><summary>転送上限とバックアップ</summary><small>送信上限 256 MiB ／ モバイル共有は変換前32 MiBまで</small>
+        <details><summary>転送上限とバックアップ</summary><small>新版同士のQR同期は片道1 GiBまで（画像1枚32 MiB、画像以外64 MiB）。旧版との同期・ファイルは256 MiB、モバイル共有は変換前32 MiBまで。</small>
         <p>最初に両端末でバックアップを保存し、同期中は編集やクラウド同期を控えてください。</p></details>
         <div>{[['qr','同じLANでQR接続'],['file','ファイル共有']].map(([id,name])=>
             <button key={id} type="button" disabled={busy||id===mode} aria-pressed={mode===id}
@@ -353,10 +356,11 @@ export default function DirectSync(){
             </div>}
             {ready && !auto && !sent && !isMobileTarget && <>{destination}
                 {!target && <p>全件を送ります。接続した端末の名前とIDを確認してください。</p>}
-                <button type="button" onClick={()=>run(async()=>deliver(await request(target,link.current.key,peer.id),false))}>接続先に送信</button>
+                <button type="button" onClick={()=>run(async()=>deliver(await request(target,link.current.key,peer.id,false,peer.bulk,setNotice),false))}>接続先に送信</button>
             </>}
         </>)}
         </fieldset>
+        {/^画像(送信|受信)中/.test(notice) && <progress aria-label="画像転送" max="100" value={Number(notice.match(/(\d+)%/)?.[1]||0)} style={{width:'100%'}}/>}
         <p role="status">{notice}</p>
         {entry && <DirectReview key={entry.msg.id+'-'+(entry.revision||0)} entry={entry} choices={choices} setChoices={setChoices}
             localName={endpoint(self||identity())} remoteName={displayPeer({id:entry.msg.from,name:cleanName(entry.msg.name)})}

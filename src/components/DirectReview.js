@@ -1,5 +1,5 @@
 'use client';
-import {useMemo,useState} from 'react';
+import {useMemo,useState,useEffect} from 'react';
 import Image from 'next/image';
 import {sanitizeRichHtml} from '@/lib/sanitizeRichHtml.mjs';
 import {labels,stable} from '@/lib/direct/fields.mjs';
@@ -31,6 +31,14 @@ function TextDiff({value,other}){
     </>;
 }
 function Picture({src}){
+    const [url,setUrl]=useState('');
+    useEffect(()=>{
+        if(!(src instanceof Blob)) return;
+        const value=URL.createObjectURL(src);
+        const frame=requestAnimationFrame(()=>setUrl(value));
+        return ()=>{cancelAnimationFrame(frame);URL.revokeObjectURL(value);};
+    },[src]);
+    if(src instanceof Blob) return url?<Image unoptimized width={220} height={180} alt="比較する画像" src={url}/>:null;
     return typeof src==='string' && src.startsWith('data:image/')?
         <Image unoptimized width={220} height={180} alt="比較する画像" src={src}/>:<span>プレビューなし</span>;
 }

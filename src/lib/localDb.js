@@ -1625,7 +1625,7 @@ export const getLocalProgress = async () => {
  * すべてのローカルデータをエクスポート用JSONオブジェクトとして取得する
  * @returns {Promise<Object>}
  */
-export const exportAllLocalData = async ({ includePdfs = true } = {}) => {
+export const exportAllLocalData = async ({ includePdfs = true, directBlobs = false } = {}) => {
     const backup = {
         version: 4,
         timestamp: Date.now(),
@@ -1659,7 +1659,9 @@ export const exportAllLocalData = async ({ includePdfs = true } = {}) => {
                 missingImageKeys.push(key);
                 return null;
             }
-            backup.images[key] = await binaryValueToDataUrl(value);
+            backup.images[key] = directBlobs
+                ? value instanceof Blob ? value : dataUrlToBlob(await binaryValueToDataUrl(value))
+                : await binaryValueToDataUrl(value);
             return key;
         },
         4
@@ -1835,7 +1837,7 @@ export const prepareDirectData = (data,before) => {
     const exams = Object.fromEntries(Object.entries(data.exams).map(([key, exam]) => [
         key, before?.exams[key]===exam ? exam : rebuildExamMetadata({...exam, questions: exam.questions.map(sanitizeQuestionRichText)}),
     ]));
-    if (findMissingBackupImageKeys(exams,data.images).length) throw Error('画像が不足しています。全件で再送してください。');
+    if (findMissingBackupImageKeys(exams,data.images).some(key=>!(data.images[key] instanceof Blob))) throw Error('画像が不足しています。全件で再送してください。');
     return {...data, exams, images:Object.fromEntries(collectReferencedImageKeys(exams).map(key=>[key,data.images[key]]))};
 };
 
@@ -1843,7 +1845,8 @@ export const commitDirectData = async (before, after) => {
     const changed = type => Object.entries(after[type]).filter(([key,v]) =>
         JSON.stringify(before[type][key]) !== JSON.stringify(v));
     const exams = changed('exams'), progress = changed('progress');
-    const images = changed('images').map(([key,value])=>[key,dataUrlToBlob(value)]);
+    const images = Object.entries(after.images).filter(([key,value])=>before.images[key]!==value)
+        .map(([key,value])=>[key,value instanceof Blob?value:dataUrlToBlob(value)]);
     const sessionsChanged = JSON.stringify(before.sessions)!==JSON.stringify(after.sessions);
     await Promise.all([examsStore.ready(),progressStore.ready(),imageStore.ready()]);
     const db = await new Promise((resolve,reject)=>{
@@ -1872,7 +1875,12 @@ export const commitDirectData = async (before, after) => {
                     };
                 }
             }
-            for (const [key,blob] of images) tx.objectStore('exam_images').put(blob,key);
+            try {
+                for (const [key,blob] of images) tx.objectStore('exam_images').put(blob,key);
+            } catch(error) {
+                tx.abort();
+                reject(error);
+            }
         });
     } finally { db.close(); }
     await recordSyncChangesSafely([

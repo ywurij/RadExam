@@ -8,7 +8,7 @@ const safe = k => typeof k === 'string' && k.length && k.length <= 4096 &&
     !['__proto__','constructor','prototype'].includes(k);
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const uuid = s => typeof s === 'string' && /^[a-f0-9-]{36}$/.test(s);
-export async function snapshot(data) {
+export async function snapshot(data,report) {
     const values = {};
     function add(parts, value) {
         const key = JSON.stringify(parts);
@@ -25,12 +25,19 @@ export async function snapshot(data) {
     for (const s of data.sessions) add(['session',String(s.id)],s);
     const hashes = {}, fields = {};
     const keys=Object.keys(values);
-    for(let i=0;i<keys.length;i+=32){
-        await Promise.all(keys.slice(i,i+32).map(async key=>{
+    const blobs=keys.filter(k=>values[k] instanceof Blob);
+    const rest=keys.filter(k=>!(values[k] instanceof Blob));
+    for(let i=0;i<rest.length;i+=32){
+        await Promise.all(rest.slice(i,i+32).map(async key=>{
             const fp=await fingerprint(JSON.parse(key)[0],values[key]);
             hashes[key]=fp.hash;
             fields[key]=fp.fields;
         }));
+    }
+    for(const [i,key] of blobs.entries()){
+        const fp=await fingerprint('images',values[key]);
+        hashes[key]=fp.hash;fields[key]=fp.fields;
+        if(i%20===0||i===blobs.length-1) report?.('画像の差分を確認中 '+(i+1)+' / '+blobs.length+' 枚');
     }
     return {values,hashes,fields};
 }
@@ -93,7 +100,7 @@ export async function inspect(local, message, device, pending) {
         const [type,k,q]=parts;
         if (!['exam','question','images','progress','session'].includes(type)||
             parts.length!==(type==='question'?3:2)||incoming.has(key)) invalid();
-        if (type==='images' ? typeof value!=='string'||!/^data:image\/[\w.+-]+;base64,/i.test(value) : !object(value)) invalid();
+        if (type==='images' ? !(value instanceof Blob) && (typeof value!=='string'||!/^data:image\/[\w.+-]+;base64,/i.test(value)) : !object(value)) invalid();
         if (type==='question' && (value.id==null||String(value.id)!==q||
             (value.images!=null && (!Array.isArray(value.images)||value.images.some(image=>!object(image)))))) invalid();
         if (type==='exam' && (String(value.id)!==k || typeof value.name!=='string')) invalid();

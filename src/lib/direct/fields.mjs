@@ -27,7 +27,30 @@ function fieldsOf(type, value) {
     return Object.fromEntries([...groups].map(([k,pairs])=>[k,Object.fromEntries(pairs)]));
 }
 
+// Preserve hashes of existing file/QR baselines without retaining every data URL.
+const fingerprints=new WeakMap();
+async function imageFingerprint(blob){
+    if(blob.size>32*1024*1024) throw Error('同期できる画像は1枚32 MiBまでです。');
+    let url;
+    if(typeof FileReader!=='undefined'){
+        url=await new Promise((resolve,reject)=>{
+            const reader=new FileReader();
+            reader.onload=()=>resolve(reader.result);
+            reader.onerror=()=>reject(reader.error);
+            reader.readAsDataURL(blob);
+        });
+    }else{
+        const data=new Uint8Array(await blob.arrayBuffer());
+        url='data:'+blob.type+';base64,';
+        for(let i=0;i<data.length;i+=24576) url+=btoa(String.fromCharCode(...data.subarray(i,i+24576)));
+    }
+    return fingerprint('images',url);
+}
 export async function fingerprint(type,value) {
+    if(type==='images' && value instanceof Blob){
+        if(!fingerprints.has(value)) fingerprints.set(value,imageFingerprint(value));
+        return fingerprints.get(value);
+    }
     const groups=fieldsOf(type,value);
     const list=await Promise.all(Object.entries(groups).map(async ([k,v])=>[k,await digest(stable(v))]));
     const fields=Object.fromEntries(list);

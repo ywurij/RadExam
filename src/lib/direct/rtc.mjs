@@ -1,3 +1,4 @@
+import {maxManifest,maxFrame,startBulk,progress} from './bulk.mjs';
 import {proof,verify} from './trust.mjs';
 import {limit} from './protocol.mjs';
 import isLabAddress from '../../../electron/direct/address.cjs';
@@ -46,13 +47,21 @@ export async function photograph(file){
     } finally { bitmap.close(); }
 }
 
-export function connection({receive,status,fail,ready,self,confirmed,keys,trusted}){
+export function connection({receive,status,fail,ready,self,confirmed,keys,trusted,cache}){
     const pc=new RTCPeerConnection({iceServers:[]});
     let phase='hello',channel,secret,peer,closed=false,finished=false;
+    let waiting,watchdog;
+    function heartbeat(){
+        clearTimeout(watchdog);
+        watchdog=setTimeout(()=>abort(Error('転送が停止しました。QRを再表示して再接続してください。')),120000);
+    }
     const timeout=setTimeout(()=>abort(Error('接続期限切れ。Wi-Fiとファイアウォールを確認してください。')),180000);
     function close(){
         closed=true;
+        clearTimeout(watchdog);
+        waiting?.reject(Error('転送が中断されました。画面を閉じずにQRを再表示して再接続してください。'));
         clearTimeout(timeout);
+        if(channel) channel.onmessage=null;
         pc.close();
         window.radexamDirect?.signal('close');
     }
@@ -64,14 +73,19 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
         if (channel) return dc.close();
         channel=dc;
         dc.binaryType='arraybuffer';
-        let chunks=[],length=0,agreed=false,allow=false;
+        let chunks=[],length=0,agreed=false,allow=false,stream,started;
+        function nextFrame(state){
+            heartbeat();
+            status(progress('画像受信中',state.done,state.total,state.reused,started));
+            dc.send('next:'+state.index);
+        }
         const fingerprint=description=>description?.sdp.match(/^a=fingerprint:sha-256 ([A-F0-9:]+)/im)?.[1].toUpperCase();
         const endpoints=()=>[secret,fingerprint(pc.localDescription),fingerprint(pc.remoteDescription)];
         let hello;
         dc.onopen=()=>{
             hello=(async()=>{
                 const auth=keys ? await proof(keys,self.id,...endpoints()) : {};
-                dc.send(JSON.stringify({version:2,...self,...auth}));
+                dc.send(JSON.stringify({version:2,...self,...auth,bulk:1}));
             })();
             hello.catch(abort);
         };
@@ -84,7 +98,17 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
         dc.onclose=()=>abort(Error('通信が終了しました。'));
         dc.onerror=()=>abort(Error('通信エラー。再接続してください。'));
         let queue=Promise.resolve();
-        dc.onmessage=({data})=>{queue=queue.then(()=>onData(data)).catch(abort);};
+        let queued=0;
+        dc.onmessage=({data})=>{
+            // A reply can be sent from inside receive(); acknowledgements must not wait behind it.
+            if(waiting && typeof data==='string' && /^next:\d{1,6}$/.test(data)){
+                waiting.resolve(Number(data.slice(5)));
+                return;
+            }
+            const size=typeof data==='string'?data.length:data.byteLength;
+            if((queued+=size)>limit) return abort(Error('受信処理が追いつきません。再接続してください。'));
+            queue=queue.then(()=>{queued-=size;return onData(data);}).catch(abort);
+        };
         async function onData(data){
             if(closed || finished) return;
             if(phase==='hello'){
@@ -93,7 +117,7 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
                     const info=JSON.parse(data);
                     if(info.version!==2 || typeof info.name!=='string'||info.name.length>36||
                         !/^[a-f0-9-]{36}$/.test(info.id)||info.id===self.id) throw Error();
-                    peer={id:info.id,name:info.name};
+                    peer={id:info.id,name:info.name,bulk:info.bulk===1};
                     await hello;
                     if(keys && info.key){
                         if(!await verify(info,...endpoints())) throw Error();
@@ -114,21 +138,47 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
             if (data==='done' && phase==='receipt') {
                 finished=true;
                 try{await confirmed(peer);}catch(error){fail(error);dc.close();return;}
+                cache.clear();
                 status('両端末で同期が完了しました。');
                 dc.close();
                 return;
             }
             if(phase!=='data') throw Error('同期の順序が不正です。');
-            if (data==='end' && length) {
+            if(peer.bulk && (data==='manifest'||data==='frame') && length){
+                const part=new Blob(chunks);
+                chunks=[];length=0;
+                if(data==='manifest' && !stream){
+                    status('同期内容と空き容量を確認中…');
+                    stream=await startBulk(part,secret,peer.id,self.id,cache);
+                    const state=stream.advance();
+                    const storage=await navigator.storage?.estimate?.().catch(()=>null);
+                    if(storage?.quota && state.total>storage.quota-storage.usage)
+                        throw Error('受信側の保存容量が不足しています。空き容量を確保してください。');
+                    started=performance.now();
+                    nextFrame(state);
+                }else if(data==='frame' && stream) nextFrame(await stream.accept(part));
+                else throw Error('転送順序が不正です。');
+                return;
+            }
+            if(peer.bulk && data==='complete' && stream && !length){
+                const msg=stream.finish();
+                clearTimeout(watchdog);
+                stream=null;phase='review';
+                await receive(msg,secret,peer.id);
+                return;
+            }
+            if (!peer.bulk && data==='end' && length) {
                 const blob=new Blob(chunks);
                 chunks=[];length=0;
-                phase='review';
+                clearTimeout(watchdog);phase='review';
                 await receive(blob,secret,peer.id);
                 return;
             }
-            if (!(data instanceof ArrayBuffer)||!data.byteLength||(length+=data.byteLength)>limit) return abort(Error('受信データが不正です。'));
+            const max=peer.bulk?(stream?maxFrame:maxManifest):limit;
+            if (!(data instanceof ArrayBuffer)||!data.byteLength||(length+=data.byteLength)>max) return abort(Error('受信データが不正です。'));
             chunks.push(data);
-            if (chunks.length%128===0) status('受信中 '+Math.round(length/1048576)+' MiB');
+            if(chunks.length===1 || chunks.length%128===0) heartbeat();
+            if (!stream && chunks.length%128===0) status('受信中 '+Math.round(length/1048576)+' MiB');
         };
     }
     return {
@@ -166,17 +216,51 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
         },
         async send(blob){
             if(channel?.readyState!=='open') throw Error('接続完了後に送信してください。');
-            if(!blob){channel.send('done');finished=true;return;}
-            for(let i=0;i<blob.size;i+=16384){
-                while(channel.bufferedAmount>524288){
-                    if(channel.readyState!=='open') throw Error('送信中断');
-                    await delay(10);
+            if(!blob){channel.send('done');finished=true;cache.clear();return;}
+            const sendPart=async part=>{
+                heartbeat();
+                // Read a bounded window instead of scheduling one Blob read per SCTP message.
+                for(let i=0;i<part.size;i+=262144){
+                    const bytes=new Uint8Array(await part.slice(i,i+262144).arrayBuffer());
+                    while(channel.bufferedAmount>524288){
+                        if(channel.readyState!=='open') throw Error('送信中断');
+                        await delay(10);
+                    }
+                    for(let j=0;j<bytes.length;j+=16384) channel.send(bytes.subarray(j,j+16384));
+                    if(i%2097152===0) heartbeat();
                 }
-                channel.send(await blob.slice(i,i+16384).arrayBuffer());
-                if(i%2097152===0) status('送信中 '+Math.floor(i*100/blob.size)+'%');
-            }
+            };
+            const exchange=async(part,marker)=>{
+                await sendPart(part);
+                const index=await new Promise((resolve,reject)=>{
+                    waiting={resolve,reject};
+                    channel.send(marker);
+                }).finally(()=>{waiting=null;});
+                return index;
+            };
+            if(peer.bulk){
+                status('同期情報を送信中…');
+                let index=await exchange(blob.manifest,'manifest');
+                let count=0,done=0,reused=0;
+                const started=performance.now();
+                for(;;){
+                    if(index<count||index>blob.groups.length) throw Error('受信確認が不正です。');
+                    while(count<index){
+                        const size=blob.groups[count++].size;
+                        reused+=size;done+=size;
+                    }
+                    status(progress('画像送信中',done,blob.total,reused,started));
+                    if(index===blob.groups.length) break;
+                    const encrypted=await blob.frame(index);
+                    const next=await exchange(encrypted,'frame');
+                    done+=blob.groups[index].size;
+                    count=index+1;
+                    index=next;
+                }
+            }else await sendPart(blob);
+            clearTimeout(watchdog);
             phase=window.radexamDirect?'data':'receipt';
-            channel.send('end');
+            channel.send(peer.bulk?'complete':'end');
         },
     };
 }
