@@ -56,6 +56,10 @@ try{
             });
         }
         await page.goto('https://test.invalid'+(desktop?'/sync':'/RadExam/sync/'));
+        await page.locator('summary').filter({hasText:'名前を編集'}).click();
+        await page.getByLabel('この端末の名前').fill(desktop?'検証Mac':'勉強用タブレット');
+        await page.getByText('名前を保存',{exact:true}).first().click();
+        await page.locator('summary').filter({hasText:desktop?'検証Mac':'勉強用タブレット'}).click();
         await page.getByText('ファイル共有',{exact:true}).click();
         await page.locator('input[autocomplete=off][type=password]').first().fill('only-for-this-test');
     }
@@ -107,11 +111,28 @@ try{
         for(const p of pages)await p.getByText('同じLANでQR接続',{exact:true}).click();
         await a.getByText('QRコードを表示',{exact:true}).click();
         const image=await a.locator('svg:has(path)').filter({visible:true}).first().screenshot();
-        await b.locator('input[capture]').setInputFiles({name:'code.png',mimeType:'image/png',buffer:image});
+        if(process.argv.includes('--camera')){
+            await b.evaluate(async bytes=>{
+                const bitmap=await createImageBitmap(new Blob([Uint8Array.from(bytes)],{type:'image/png'}));
+                const canvas=document.createElement('canvas');
+                canvas.width=canvas.height=bitmap.width;
+                const ctx=canvas.getContext('2d');
+                navigator.mediaDevices.getUserMedia=async()=>{
+                    const stream=canvas.captureStream(10);
+                    window.testStream=stream;
+                    setTimeout(()=>ctx.drawImage(bitmap,0,0),200);
+                    return stream;
+                };
+            },Array.from(image));
+            await b.getByText('カメラで読み取る',{exact:true}).click();
+            await b.waitForFunction(()=>window.testStream && !window.testStream.active);
+            console.log('PASS camera stopped after automatic scan');
+        }else await b.locator('input[capture]').setInputFiles({name:'code.png',mimeType:'image/png',buffer:image});
         const address=await b.locator('a').filter({hasText:'接続する（'}).getAttribute('href');
         const url=new URL(address);
         url.hostname='127.0.0.1';
         assert.equal((await fetch(url)).status,200);
+        await a.getByText(/接続先　勉強用タブレット/).waitFor();
         assert.match(await a.locator('select').filter({hasText:'初回・全件'}).inputValue(),/^[0-9a-f-]{36}$/);
         await a.getByText('接続先に送信',{exact:true}).click();
         await b.getByText(/依頼 0件/).waitFor();
@@ -123,6 +144,54 @@ try{
         await a.getByText('同期が完了しました。',{exact:true}).waitFor();
         for(const page of pages)assert.deepEqual(await db(page),['設問',false,5]);
         console.log('PASS QR + WebRTC delta');
+        for(const page of pages){
+            await page.getByText('ファイル共有',{exact:true}).click();
+            await page.locator('input[autocomplete=off][type=password]').first().fill('only-for-this-test');
+            await page.evaluate(async word=>{
+                const store=indexedDB.open('RadTestLocal');
+                const db=await new Promise(resolve=>{store.onsuccess=()=>resolve(store.result);});
+                const tx=db.transaction('custom_exams','readwrite');
+                const exams=tx.objectStore('custom_exams');
+                const get=exams.get('r');
+                get.onsuccess=()=>exams.put({...get.result,questions:Array.from({length:12},(_,i)=>({
+                    id:String(2026001+i),question:'設問',explanation:'共通の説明'+word,year:2026,questionNumber:i+1,
+                    ...(i===0?{images:get.result.questions[0].images}:{})
+                }))},'r');
+                await new Promise(resolve=>{tx.oncomplete=resolve;});
+                db.close();
+            },page===a?'Mac':'タブレット');
+        }
+        await a.getByText('依頼ファイルを作成',{exact:true}).click();
+        const download=a.waitForEvent('download');
+        await a.getByText('保存する',{exact:true}).first().click();
+        await b.locator('label').filter({hasText:'依頼・返信ファイル'}).locator('input').setInputFiles(await (await download).path());
+        await b.getByText(/競合 12件/).waitFor();
+        assert.equal(await b.locator('article').count(),8);
+        await b.locator('article').first().getByRole('radio').first().click();
+        b.on('dialog',dialog=>dialog.accept());
+        await b.getByText(/未選択11件に検証Mac/).click();
+        await b.getByText('直前の一括選択を取り消す').click();
+        await b.getByText(/未選択11件に検証Mac/).click();
+        await b.evaluate(async()=>{
+            const store=indexedDB.open('RadTestLocal');
+            const db=await new Promise(resolve=>{store.onsuccess=()=>resolve(store.result);});
+            const tx=db.transaction('custom_exams','readwrite');
+            const exams=tx.objectStore('custom_exams');
+            const get=exams.get('r');
+            get.onsuccess=()=>{
+                const exam=get.result;
+                exam.questions[1].explanation='確認中に変更';
+                exams.put(exam,'r');
+            };
+            await new Promise(resolve=>{tx.oncomplete=resolve;});
+            db.close();
+        });
+        await b.getByText('反映して返信を作成',{exact:true}).click();
+        await b.getByText(/確認中の変更を再比較/).waitFor();
+        await b.getByText(/未選択1件に検証Mac/).click();
+        await b.getByText('反映して返信を作成',{exact:true}).click();
+        await b.getByText(/反映済みです。返信/).waitFor();
+        console.log('PASS conflict review, pagination and undo');
     }finally{
         for(const page of pages)console.log(await page.locator('[role=status]').allTextContents());
     }

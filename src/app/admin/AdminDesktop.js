@@ -6078,7 +6078,7 @@ export default function AdminPage() {
                             <div>
                                 <h3 style={{ marginTop: 0, marginBottom: '0.2rem' }}>💾 ローカルデータの管理（エクスポート & インポート）</h3>
                                 <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', margin: 0 }}>
-                                    全てのカスタム試験データ、画像、参照PDF、学習進捗（正誤、お気に入り、メモ）をRadExamバックアップとして保存・復元できます。
+                                    全てのカスタム試験データ、画像、参照PDF、学習進捗（正誤、お気に入り）をRadExamバックアップとして保存・復元できます。
                                 </p>
                             </div>
                             <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>

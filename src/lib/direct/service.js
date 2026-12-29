@@ -1,7 +1,8 @@
 import localforage from 'localforage';
 import { exportAllLocalData, prepareDirectData, commitDirectData } from '../localDb';
 import { refreshLocalExamData } from '../data';
-import { snapshot, packet, inspect, merge, seal, openPacket } from './protocol.mjs';
+import { snapshot, packet, inspect, merge, seal, openPacket, legacyReply } from './protocol.mjs';
+import { isMobileTarget } from '../appTarget';
 
 const store=localforage.createInstance({name:'RadExamDirect',storeName:'peers'});
 const read=()=>exportAllLocalData({includePdfs:false});
@@ -10,45 +11,115 @@ export const device=()=>{
     if (!localStorage.getItem(key)) localStorage.setItem(key,crypto.randomUUID());
     return localStorage.getItem(key);
 };
+
+export const cleanName=value=>typeof value==='string'
+    ? value.replace(/[\p{Cc}\p{Cf}]/gu,'').trim().slice(0,36) : '';
+export function identity(){
+    const ua=navigator.userAgent;
+    const fallback=isMobileTarget
+        ? /iPad/.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1)?'iPad'
+            : /Android/.test(ua)?'Android':/iPhone/.test(ua)?'iPhone':'モバイル'
+        : /Macintosh/.test(ua)?'Mac':'PC';
+    return {id:device(),name:cleanName(localStorage.getItem('radexam.direct.name'))||fallback};
+}
+export async function rename(id,value){
+    const name=cleanName(value);
+    if(id===device()) localStorage.setItem('radexam.direct.name',name);
+    else await store.setItem('alias:'+id,name);
+}
 export async function peers(){
-    return (await store.keys()).filter(k=>k.startsWith('peer:')).map(k=>k.slice(5));
+    const keys=await store.keys();
+    const ids=new Set(keys.filter(k=>/^(peer|info):/.test(k)).map(k=>k.split(':')[1]));
+    const records=await Promise.all([...ids].map(async id=>{
+        const info=await store.getItem('info:'+id);
+        return {id,...info,alias:await store.getItem('alias:'+id),paired:keys.includes('peer:'+id)};
+    }));
+    return records.sort((a,b)=>(b.time||0)-(a.time||0));
 }
-export async function request(to,password){
-    const local=await snapshot(await read());
-    const base=to ? await store.getItem('peer:'+to) : {};
-    const msg=packet(local,device(),to||null,base||{});
-    const blob=await seal(msg,password);
-    // Only the latest outbound request can be answered.
-    await store.setItem('pending',{id:msg.id,to:msg.to,hashes:msg.hashes});
-    return blob;
+const lock=fn=>navigator.locks ? navigator.locks.request('radexam-direct',fn) : fn();
+
+export function request(to,password,connected=null){
+    return lock(async()=>{
+        const local=await snapshot(await read());
+        const saved=to ? await store.getItem('peer:'+to) : null;
+        if(connected && to && connected!==to) throw Error('接続先と送信先が異なります。');
+        const msg=packet(local,device(),connected||to||null,saved?.version===2?saved:{},null,identity().name);
+        if(saved?.receipt) msg.receipt=saved.receipt;
+        const blob=await seal(msg,password);
+        await store.setItem('pending',{id:msg.id,to:msg.to,hashes:msg.hashes,fields:local.fields});
+        return blob;
+    });
 }
-export async function preview(blob,password){
+export async function preview(blob,password,connected=null){
     const msg=await openPacket(blob,password);
+    if(connected && msg.from!==connected) throw Error('接続相手が一致しません。');
     if (await store.getItem('seen:'+msg.id)) throw Error('このデータは反映済みです。新しい依頼を作成してください。');
     const data=await read();
     const local=await snapshot(data);
-    const plan=await inspect(local,msg,device(),await store.getItem('pending'));
-    return {msg,data,local,plan,password};
+    const pending=msg.replyTo ? await store.getItem('pending') : null;
+    const plan=await inspect(local,msg,device(),pending);
+    return {msg,data,local,plan,password,pending};
 }
-export async function applyPreview({msg,data,local,plan,password},choices){
-    const apply=async()=>{
+
+async function confirmed(id,name,hashes,fields,receipt=null){
+    await store.setItem('peer:'+id,{version:2,hashes,fields,receipt});
+    await store.setItem('info:'+id,{name:cleanName(name),time:Date.now()});
+}
+export async function confirmTransfer(id,requestId){
+    await lock(async()=>{
+        const sent=await store.getItem('sent:'+id);
+        if(!sent || sent.id!==requestId) return;
+        await confirmed(id,sent.name,sent.hashes,sent.fields);
+        await store.removeItem('sent:'+id);
+    });
+}
+export function applyPreview({msg,data,local,plan,password,pending},choices,onRecheck){
+    return lock(async()=>{
         if (await store.getItem('seen:'+msg.id) ||
             (msg.replyTo && (await store.getItem('pending'))?.id!==msg.replyTo)) throw Error('この同期は終了しています。');
-        const after=prepareDirectData(merge(data,local,plan,choices));
+        const after=prepareDirectData(merge(data,local,plan,choices),data);
         const result=await snapshot(after);
-        const reply=msg.replyTo ? null : await seal(packet(result,device(),msg.from,msg.hashes,msg.id),password);
-        const current=await snapshot(await read());
-        if (Object.keys(current.hashes).length!==Object.keys(local.hashes).length ||
-            Object.keys(local.hashes).some(key=>current.hashes[key]!==local.hashes[key])) throw Error('編集中の変更があります。再度読み込んでください。');
-        await commitDirectData(data,after);
-        await store.setItem('seen:'+msg.id,true);
-        // Only a received reply proves the peer's final state.
-        if (msg.replyTo) {
-            await store.setItem('peer:'+msg.from,msg.hashes);
-            await store.removeItem('pending');
+        const response=msg.replyTo ? null : plan.legacy ? await legacyReply(result,device(),msg)
+            : packet(result,device(),msg.from,msg.hashes,msg.id,identity().name);
+        const reply=response ? await seal(response,password) : null;
+        const fresh=await read();
+        const current=await snapshot(fresh);
+        const differs=(a,b)=>Object.keys(a).length!==Object.keys(b).length ||
+            Object.keys(a).some(key=>a[key]!==b[key]);
+        if (differs(current.hashes,local.hashes)) {
+            const revised=await inspect(current,msg,device(),pending);
+            const kept={};
+            for(const item of revised.items){
+                if(!item.side && choices[item.id] && local.fields[item.key]?.[item.field]===current.fields[item.key]?.[item.field]
+                    && item.field!=='images') kept[item.id]=choices[item.id];
+            }
+            onRecheck?.({data:fresh,local:current,plan:revised,msg,password,pending},kept);
+            throw Error('確認中の変更を再比較しました。未選択の項目と反映内容をご確認ください。');
         }
-        await refreshLocalExamData();
+        if (differs(result.hashes,local.hashes)) {
+            await commitDirectData(data,after);
+            await refreshLocalExamData();
+        }
+        await store.setItem('seen:'+msg.id,true);
+        if (msg.replyTo) {
+            // The reply describes the peer, even if local edits occurred during transit.
+            if(!plan.legacy) await confirmed(msg.from,msg.name,msg.hashes,{...pending.fields,...plan.peerFields},msg.replyTo);
+            else await store.setItem('peer:'+msg.from,msg.hashes);
+            await store.removeItem('pending');
+        } else {
+            // A subsequent addressed file can confirm the previous reply without a third file.
+            const sent=msg.receipt && await store.getItem('sent:'+msg.from);
+            if(sent && sent.id===msg.receipt && !differs(sent.hashes,msg.base)){
+                await confirmed(msg.from,msg.name,sent.hashes,sent.fields);
+                await store.removeItem('sent:'+msg.from);
+            }
+            const info=await store.getItem('info:'+msg.from);
+            await store.setItem('info:'+msg.from,{...info,name:cleanName(msg.name)});
+            // QR receipt is explicit. A file export alone is not a receipt.
+            if(!plan.legacy) await store.setItem('sent:'+msg.from,{
+                id:msg.id,name:cleanName(msg.name),hashes:result.hashes,fields:result.fields,
+            });
+        }
         return reply;
-    };
-    return navigator.locks ? navigator.locks.request('radexam-direct',apply) : apply();
+    });
 }

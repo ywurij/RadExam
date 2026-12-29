@@ -2,31 +2,26 @@
 
 import {useState,useEffect,useRef} from 'react';
 import { textFile, textLimit } from '@/lib/direct/share.mjs';
-import Image from 'next/image';
+import DirectScanner from './DirectScanner';
+import DirectReview from './DirectReview';
 import {QRCodeSVG} from 'qrcode.react';
 import {isMobileTarget} from '@/lib/appTarget';
-import {request,preview,applyPreview,peers,device} from '@/lib/direct/service';
-import {connection,photograph} from '@/lib/direct/rtc.mjs';
+import {request,preview,applyPreview,peers,identity,rename,cleanName,confirmTransfer} from '@/lib/direct/service';
+import {connection} from '@/lib/direct/rtc.mjs';
 import styles from './DirectSync.module.scss';
 
-const labels={exam:'試験',question:'問題',progress:'演習履歴',images:'画像',session:'中断履歴'};
-function describe(value){
-    if(typeof value==='string')return '画像 '+value.length+' 文字';
-    return JSON.stringify(value,null,2);
+function endpoint(peer){
+    return (peer.alias||peer.name||'未命名')+'（'+peer.id.slice(0,8)+'）';
 }
-function Conflict({item,entry,choose,choice}){
-    const [kind,...parts]=JSON.parse(item);
-    return <fieldset>
-        <legend>{labels[kind]}　{parts.join(' / ')}</legend>
-        {['local','remote'].map(side=>{
-            const value=side==='local'?entry.local.values[item]:entry.plan.incoming.get(item);
-            return <label key={side}>
-                <input type="radio" checked={choice===side} onChange={()=>choose(side)}/>
-                {side==='local'?'この端末':'相手の端末'}
-                {kind==='images' ? <Image unoptimized width={320} height={320} alt="画像の比較" src={value}/> : <pre>{describe(value)}</pre>}
-            </label>;
-        })}
-    </fieldset>;
+function NameForm({peer,save,local=false}){
+    const [name,setName]=useState(peer.alias||peer.name||'');
+    return <div>
+        <label>{local?'この端末の名前':'この端末での表示名　'+endpoint(peer)}
+            <input type="text" maxLength={36} value={name} placeholder={local?'例　勉強用Mac':'相手の名前を使用'}
+                onChange={e=>setName(e.target.value)}/>
+        </label>
+        <button type="button" disabled={local&&!cleanName(name)} onClick={()=>save(peer.id,name)}>名前を保存</button>
+    </div>;
 }
 function Download({file,report}){
     const anchor=useRef(null);
@@ -89,7 +84,9 @@ export default function DirectSync(){
     const [addresses,setAddresses]=useState([]);
     const [ip,setIp]=useState('');
     const [known,setKnown]=useState([]);
-    const [self,setSelf]=useState('');
+    const [self,setSelf]=useState(null);
+    const [peer,setPeer]=useState(null);
+    const receipt=useRef(null);
     const [target,setTarget]=useState('');
     const [password,setPassword]=useState('');
     const [code,setCode]=useState('');
@@ -99,7 +96,7 @@ export default function DirectSync(){
     const [choices,setChoices]=useState({});
     const [sent,setSent]=useState(false);
     useEffect(()=>{
-        peers().then(list=>{setKnown(list);setSelf(device().slice(0,8));}).catch(e=>setNotice(e.message));
+        peers().then(list=>{setKnown(list);setSelf(identity());}).catch(e=>setNotice(e.message));
         window.radexamDirect?.signal('list').then(list=>{
             setAddresses(list);setIp(list[0]||'');
         }).catch(e=>setNotice(e.message));
@@ -108,9 +105,9 @@ export default function DirectSync(){
         return ()=>{end();window.removeEventListener('pagehide',end);};
     },[]);
     function reset(){
-        link.current?.close();link.current=null;
+        link.current?.close();link.current=null;setPeer(null);receipt.current=null;
         setReady(false);setCode('');setNotice('');setEntry(null);setOutput(null);
-        setPassword('');setChoices({});setSent(false);
+        setPassword('');setChoices({});setSent(false);setTarget('');
     }
     async function run(fn){
         setBusy(true);
@@ -118,23 +115,40 @@ export default function DirectSync(){
         try{await fn();}catch(e){setNotice(e.message);}
         finally{setBusy(false);}
     }
-    async function receive(blob,key){
+    async function receive(blob,key,connected){
         setBusy(true);setNotice('受信内容を確認中…');
         try{
-            const next=await preview(blob,key);
+            const next=await preview(blob,key,connected);
             setEntry(next);setChoices({});setOutput(null);setNotice('内容を確認して反映してください。');
         }finally{setBusy(false);}
     }
-    async function connect(photo){
+    async function saveName(id,value){
+        await rename(id,value);
+        setSelf(identity());setKnown(await peers());setNotice('表示名を保存しました。');
+    }
+    async function connect(scanned){
         reset();
-        const rtc=connection({receive,status:setNotice,ready:()=>{setReady(true);setCode('');},
-            fail:e=>{setReady(false);setCode('');setNotice(e.message);}});
+        const rtc=connection({
+            receive,status:setNotice,self:identity(),
+            ready:other=>{
+                setPeer({...other,name:cleanName(other.name)});
+                setTarget(known.some(p=>p.id===other.id && p.paired)?other.id:'');
+                setReady(true);setCode('');
+            },
+            confirmed:async other=>{
+                const id=receipt.current;
+                if(id) await confirmTransfer(other.id,id);
+                setKnown(await peers());
+                setReady(false);
+            },
+            fail:e=>{setReady(false);setCode('');setNotice(e.message);}
+        });
         link.current=rtc;
         try{
             setNotice('接続準備中…');
-            const result=photo?await rtc.join(await photograph(photo)):await rtc.host(ip);
+            const result=scanned?await rtc.join(scanned):await rtc.host(ip);
             setCode(result);
-            setNotice(photo?'接続後、新しいタブを閉じて戻ってください。':'3分以内に自分の端末だけで読み取ってください。');
+            setNotice(scanned?'接続後、新しいタブを閉じて戻ってください。':'3分以内に自分の端末だけで読み取ってください。');
         }catch(e){rtc.close();throw e;}
     }
     async function deliver(blob,reply){
@@ -150,16 +164,29 @@ export default function DirectSync(){
         }else setNotice('同期が完了しました。');
     }
     const fileMode=mode==='file';
+    const candidates=known.filter(p=>p.paired && (fileMode||p.id===peer?.id))
+        .map(p=>!fileMode && peer?.name?{...p,name:peer.name}:p);
+    const displayPeer=p=>endpoint({...p,alias:known.find(k=>k.id===p.id)?.alias});
     const destination=<label>送信先
         <select value={target} onChange={e=>setTarget(e.target.value)}>
             <option value="">初回・全件</option>
-            {known.map(id=><option key={id} value={id}>差分　{id.slice(0,8)}</option>)}
+             {candidates.map(p=><option key={p.id} value={p.id}>
+                差分　{endpoint(p)}　{p.time?'最終同期 '+new Date(p.time).toLocaleString('ja-JP'):'旧履歴・初回は再比較'}
+            </option>)}
         </select>
     </label>;
     return <section className={styles.box}>
         <h2>直接同期 <small>ベータ</small></h2>
         <p>問題・画像・正解・解説・演習履歴・中断履歴を双方向で共有します。元のPDFは含みません。削除は伝わらず、相手に残った項目が復元されることがあります。</p>
-        <p>この端末のID　{self} ／ 送信上限 256 MiB</p>
+         {self && <details className={styles.names}>
+            <summary>この端末　{endpoint(self)}　／　名前を編集</summary>
+            <fieldset disabled={busy||ready||!!entry||!!code}>
+                <NameForm local peer={self} save={(id,value)=>run(()=>saveName(id,value))}/>
+                {known.map(p=><NameForm key={p.id} peer={p} save={(id,value)=>run(()=>saveName(id,value))}/>)}
+            </fieldset>
+            <small>名前は接続相手に表示されます。同名の場合はIDも確認してください。</small>
+        </details>}
+        <small>送信上限 256 MiB ／ モバイル共有は変換前32 MiBまで</small>
         <p>最初に両端末でバックアップを保存し、同期中は編集やクラウド同期を控えてください。</p>
         <div>{[['qr','同じLANでQR接続'],['file','ファイル共有']].map(([id,name])=>
             <button key={id} type="button" disabled={busy||id===mode} aria-pressed={mode===id}
@@ -183,13 +210,8 @@ export default function DirectSync(){
                 }}/>
             </label>
         </> : <>
-            {!ready && !code && (isMobileTarget ? <label>PCのQR全体を中央に撮影
-                <input type="file" accept="image/*" capture="environment" onChange={e=>{
-                    const input=e.target,file=input.files[0];
-                    if(file)run(()=>connect(file).finally(()=>{input.value='';}));
-                }}/>
-            </label> : <>
-                <p>信頼できるLANでデスクトップアプリを開き、モバイル版の直接同期から撮影してください。</p>
+            {!ready && !code && (isMobileTarget ? <DirectScanner onCode={value=>run(()=>connect(value))}/> : <>
+                <p>信頼できるLANでデスクトップアプリを開き、モバイル版の直接同期から読み取ってください。</p>
                 {addresses.length>0 ? <><select aria-label="PCのIP" value={ip} onChange={e=>setIp(e.target.value)}>
                     {addresses.map(value=><option key={value}>{value}</option>)}
                 </select>
@@ -198,24 +220,26 @@ export default function DirectSync(){
             </>)}
             {code && (isMobileTarget?<a href={code} target="_blank" rel="noopener noreferrer">接続する（{new URL(code).hostname}）</a>:
                 <QRCodeSVG value={code} size={440} marginSize={5} level="Q"/>)}
+             {ready && peer && <p>接続先　{displayPeer(peer)}</p>}
             {ready && !sent && !isMobileTarget && <>{destination}
-                <button type="button" onClick={()=>run(async()=>deliver(await request(target,link.current.key),false))}>接続先に送信</button>
+                {!target && <p>全件を送ります。接続した端末の名前とIDを確認してください。</p>}
+                <button type="button" onClick={()=>run(async()=>deliver(await request(target,link.current.key,peer.id),false))}>接続先に送信</button>
             </>}
         </>)}
         </fieldset>
         <p role="status">{notice}</p>
-        {entry && <>
-            <strong>相手 {entry.msg.from.slice(0,8)} ／ {entry.msg.replyTo?'返信':'依頼'} {entry.plan.incoming.size}件 ／ 競合 {entry.plan.conflicts.length}件</strong>
-            <p>{entry.msg.replyTo?'返信内容を取り込みます。':'反映すると、この端末のデータも返信に含まれます。相手を確認してください。'}</p>
-            {entry.plan.conflicts.map(k=><Conflict key={k} item={k} entry={entry} choice={choices[k]}
-                choose={side=>setChoices({...choices,[k]:side})}/>)}
-            <button type="button" disabled={busy||entry.plan.conflicts.some(k=>!choices[k])} onClick={()=>run(async()=>{
-                const reply=await applyPreview(entry,choices);
+        {entry && <DirectReview key={entry.msg.id+'-'+(entry.revision||0)} entry={entry} choices={choices} setChoices={setChoices}
+            localName={endpoint(self||identity())} remoteName={displayPeer({id:entry.msg.from,name:cleanName(entry.msg.name)})}
+            busy={busy} onApply={()=>run(async()=>{
+                const reply=await applyPreview(entry,choices,(revised,kept)=>{
+                    setEntry({...revised,revision:(entry.revision||0)+1});
+                    setChoices(kept);
+                });
+                if(reply) receipt.current=entry.msg.id;
                 setEntry(null);setKnown(await peers());
                 if(!reply)setTarget(entry.msg.from);
                 await deliver(reply,true);
-            })}>{entry.msg.replyTo?'反映して完了':'反映して返信を作成'}</button>
-        </>}
+            })}/>}
         <button type="button" disabled={busy} onClick={reset}>閉じてリセット</button>
     </section>;
 }

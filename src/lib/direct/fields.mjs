@@ -1,0 +1,73 @@
+// Only storage bookkeeping is ignored. Session timestamps and array order are significant.
+export const stable = value => JSON.stringify(value, (_,item) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+        ? Object.fromEntries(Object.keys(item).sort().map(k=>[k,item[k]])) : item);
+
+export async function digest(text) {
+    const bytes = new TextEncoder().encode(text);
+    return btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))));
+}
+
+export const labels = {
+    exam:'試験名', question:'問題文', answer:'正解', options:'選択肢', optionLayout:'選択肢の配置',
+    images:'画像・レジェンド', explanation:'解説', genre:'ジャンル', isLiked:'お気に入り',
+    status:'回答の正誤', session:'中断履歴', year:'年度', questionNumber:'問題番号',
+    sourcePages:'参照ページ', choices:'選択肢・正解', progress:'演習履歴', name:'試験名',
+};
+
+function fieldsOf(type, value) {
+    if (type !== 'progress' && type !== 'question') return {[type]:value};
+    const groups = new Map();
+    for(const key of Object.keys(value)){
+        if(key==='updatedAt'||key==='id'&&type==='question'||value[key]===undefined) continue;
+        const group=type==='question' && ['options','answer','optionLayout'].includes(key) ? 'choices' : key;
+        if(!groups.has(group)) groups.set(group,[]);
+        groups.get(group).push([key,value[key]]);
+    }
+    return Object.fromEntries([...groups].map(([k,pairs])=>[k,Object.fromEntries(pairs)]));
+}
+
+export async function fingerprint(type,value) {
+    const groups=fieldsOf(type,value);
+    const list=await Promise.all(Object.entries(groups).map(async ([k,v])=>[k,await digest(stable(v))]));
+    const fields=Object.fromEntries(list);
+    return {fields,hash:await digest(stable(fields))};
+}
+
+function applyField(type, current, incoming, field){
+    if(type!=='question' && type!=='progress') return incoming;
+    const value={...current};
+    for(const key of Object.keys(fieldsOf(type,current)[field]||{})) delete value[key];
+    return {...value,...fieldsOf(type,incoming)[field]};
+}
+
+export function fieldPlan(key,local,value,remote,previous,base){
+    const [type]=JSON.parse(key);
+    const here=local.fields[key], there=remote.fields;
+    const before=local.values[key];
+    const diffs=[];
+    let combined=before;
+    for(const field of new Set([...Object.keys(here||{}),...Object.keys(there)])){
+        if(here?.[field]===there[field]) continue;
+        const side=!here || local.hashes[key]===previous ? 'remote'
+            : remote.hash===previous ? 'local'
+            : !base ? null
+            : here[field]===base[field] ? 'remote'
+            : there[field]===base[field] ? 'local' : null;
+        const id=JSON.stringify([key,field]);
+        diffs.push({key,field,id,side,unknown:!side&&!base});
+        if(side==='remote' && here) combined=applyField(type,combined,value,field);
+    }
+    return {diffs,combined:here?combined:value};
+}
+
+export function resolveFields(type,record,choices) {
+    let value=record.combined;
+    for(const item of record.diffs){
+        if(item.side) continue;
+        const side=choices[item.id];
+        if(side!=='local'&&side!=='remote') throw Error('競合の選択が必要です。');
+        if(side==='remote') value=applyField(type,value,record.value,item.field);
+    }
+    return value;
+}

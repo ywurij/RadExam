@@ -56,11 +56,11 @@ const examsStore = localforage.createInstance({
     description: 'ユーザーが独自に追加した試験データを保存するストア'
 });
 
-// ユーザーの回答状況、いいね、メモ（ノート）を保存するためのストア
+// ユーザーの回答の正誤、お気に入りを保存するためのストア
 const progressStore = localforage.createInstance({
     name: 'RadTestLocal',
     storeName: 'user_progress',
-    description: 'ユーザーの演習進捗、お気に入り、ノートを保存するストア'
+    description: 'ユーザーの回答の正誤、お気に入りを保存するストア'
 });
 
 // 画像データを問題JSONから分離して保存するためのストア
@@ -707,6 +707,7 @@ export const clearAllLocalAppData = async () => {
     for (const key of [
         LEGACY_RESUMABLE_SESSION_KEY,
         'radexam.direct.id',
+        'radexam.direct.name',
         'radexam_last_settings',
         'radexam_exam_order',
         'radexam_search_history',
@@ -1829,10 +1830,10 @@ export const importLocalData = async (jsonData, strategy = 'overwrite', { includ
 };
 
 // Direct sync writes only affected keys. Never run the destructive backup restore.
-export const prepareDirectData = data => {
+export const prepareDirectData = (data,before) => {
     validateBackupData(data);
     const exams = Object.fromEntries(Object.entries(data.exams).map(([key, exam]) => [
-        key, rebuildExamMetadata({...exam, questions: exam.questions.map(sanitizeQuestionRichText)}),
+        key, before?.exams[key]===exam ? exam : rebuildExamMetadata({...exam, questions: exam.questions.map(sanitizeQuestionRichText)}),
     ]));
     if (findMissingBackupImageKeys(exams,data.images).length) throw Error('画像が不足しています。全件で再送してください。');
     return {...data, exams, images:Object.fromEntries(collectReferencedImageKeys(exams).map(key=>[key,data.images[key]]))};

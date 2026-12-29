@@ -45,9 +45,9 @@ export async function photograph(file){
     } finally { bitmap.close(); }
 }
 
-export function connection({receive,status,fail,ready}){
+export function connection({receive,status,fail,ready,self,confirmed}){
     const pc=new RTCPeerConnection({iceServers:[]});
-    let channel,secret,closed=false,finished=false;
+    let channel,secret,peer,closed=false,finished=false;
     const timeout=setTimeout(()=>abort(Error('接続期限切れ。Wi-Fiとファイアウォールを確認してください。')),180000);
     function close(){
         closed=true;
@@ -59,19 +59,35 @@ export function connection({receive,status,fail,ready}){
         if (!closed) {close();if(!finished)fail(error);}
     }
     function bind(dc){
+        if(dc.label!=='radexam-sync-2') return abort(Error('両端末を最新版に更新してください。'));
         if (channel) return dc.close();
         channel=dc;
         dc.binaryType='arraybuffer';
         let chunks=[],length=0;
         dc.onopen=()=>{
-            ready();
+            dc.send(JSON.stringify({version:2,...self}));
+        };
+        function connected(){
             clearTimeout(timeout);
+            ready(peer);
             status(window.radexamDirect?'接続しました。送信を開始してください。':'接続しました。PCからの送信を待っています。');
         };
         dc.onclose=()=>abort(Error('通信が終了しました。'));
         dc.onerror=()=>abort(Error('通信エラー。再接続してください。'));
         dc.onmessage=({data})=>{
+            if(!peer){
+                try{
+                    if(typeof data!=='string'||data.length>512) throw Error();
+                    const info=JSON.parse(data);
+                    if(info.version!==2 || typeof info.name!=='string'||info.name.length>36||
+                        !/^[a-f0-9-]{36}$/.test(info.id)||info.id===self.id) throw Error();
+                    peer={id:info.id,name:info.name};
+                    connected();
+                }catch{abort(Error('端末を確認できません。両端末を最新版に更新してください。'));}
+                return;
+            }
             if (data==='done') {
+                confirmed(peer).catch(fail);
                 finished=true;
                 status('両端末で同期が完了しました。');
                 dc.close();
@@ -80,7 +96,7 @@ export function connection({receive,status,fail,ready}){
             if (data==='end' && length) {
                 const blob=new Blob(chunks);
                 chunks=[];length=0;
-                receive(blob,secret).catch(abort);
+                receive(blob,secret,peer.id).catch(abort);
                 return;
             }
             if (!(data instanceof ArrayBuffer)||!data.byteLength||(length+=data.byteLength)>limit) return abort(Error('受信データが不正です。'));
@@ -92,7 +108,7 @@ export function connection({receive,status,fail,ready}){
         close,
         get key(){return secret;},
         async host(ip){
-            bind(pc.createDataChannel('radexam-sync-1'));
+            bind(pc.createDataChannel('radexam-sync-2'));
             const code=await window.radexamDirect.signal('start',ip,await description(pc));
             if(closed) return;
             secret=code.split(':')[4];

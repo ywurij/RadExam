@@ -76,3 +76,117 @@ test('text-only share keeps encrypted bytes intact across blocks and reads back'
     await assert.rejects(openPacket(text.slice(0,-12),password));
     await assert.rejects(openPacket(text,password+'!'));
 });
+
+test('semantic hashes ignore only storage times and key ordering',async()=>{
+    const left=sample(),right=sample();
+    left.progress.q={status:'correct',updatedAt:1,isLiked:false};
+    right.progress.q={isLiked:false,updatedAt:2,status:'correct'};
+    right.exams.r.questions[0].updatedAt=42;
+    const base=await snapshot(left),now=await snapshot(right);
+    assert.deepEqual(base.hashes,now.hashes);
+    assert.equal(packet(now,a,b,base).changes.length,0);
+    const plan=await inspect(base,packet(now,b,a),a);
+    assert.equal(plan.items.length,0);
+    assert.deepEqual(merge(left,base,plan,{}),left);
+    left.sessions=[{id:'s',interrupted:true,timestamp:1}];
+    right.sessions=[{id:'s',interrupted:true,timestamp:2}];
+    assert.notDeepEqual((await snapshot(left)).hashes,(await snapshot(right)).hashes);
+});
+
+test('independent edits merge, removed fields stay removed, only conflicting fields require choices',async()=>{
+    const last=sample('base'), mine=sample('mine'), theirs=sample('theirs');
+    last.progress.q={status:'incorrect',isLiked:false};
+    mine.progress.q={status:'correct',isLiked:false};
+    theirs.progress.q={status:'incorrect',isLiked:true};
+    Object.assign(last.exams.r.questions[0],{genre:'old'});
+    Object.assign(mine.exams.r.questions[0],{genre:'old',answer:['b']});
+    const base=await snapshot(last),local=await snapshot(mine),other=await snapshot(theirs);
+    const msg=packet(other,b,a,base);
+    const plan=await inspect(local,msg,a);
+    assert.deepEqual(plan.items.filter(d=>!d.side).map(d=>d.field),['explanation']);
+    const data=merge(mine,local,plan,{[plan.conflicts[0]]:'remote'});
+    assert.deepEqual(data.progress.q,{isLiked:true,status:'correct'});
+    assert.deepEqual(data.exams.r.questions[0],{id:5,answer:['b'],explanation:'theirs'});
+    const result=await snapshot(data);
+    const reply=packet(result,a,b,msg.hashes,msg.id);
+    const received=await inspect(other,reply,b,{...msg,fields:other.fields});
+    assert.equal(received.conflicts.length,0);
+    const synced=await snapshot(merge(theirs,other,received,{}));
+    assert.equal(packet(synced,b,a,result).changes.length,0);
+    msg.prior[Object.keys(msg.prior)[0]]={};
+    await assert.rejects(inspect(local,msg,a));
+});
+
+test('two competing legends and pictures share one choice; options stay paired with answer',async()=>{
+    const variants=['a','b','c'].map(x=>{
+        const data=sample();
+        data.images.pic='data:image/png;base64,'+btoa(x);
+        Object.assign(data.exams.r.questions[0],{options:{a:x},answer:[x],images:[{path:'local-image://pic',legend:x}]});
+        return data;
+    });
+    const [base,local,other]=await Promise.all(variants.map(snapshot));
+    const plan=await inspect(local,packet(other,b,a,base),a);
+    assert.equal(plan.conflicts.length,2);
+    for(const [side,i] of [['remote',2],['local',1]]){
+        assert.deepEqual(merge(variants[1],local,plan,Object.fromEntries(plan.conflicts.map(k=>[k,side]))),variants[i]);
+    }
+});
+
+test('phase 4 full packet remains readable and an unknown baseline is explicit',async()=>{
+    const {digest}=await import('../src/lib/direct/fields.mjs');
+    const remote=await snapshot(sample('old')),local=await snapshot(sample('new'));
+    const msg=packet(remote,a,b);
+    msg.format='radexam-sync-1';
+    for(const [key,value] of msg.changes) msg.hashes[key]=await digest(JSON.stringify(value));
+    const plan=await inspect(local,msg,b);
+    assert.equal(plan.conflicts.length,1);
+    assert.equal(plan.items[0].unknown,true);
+});
+
+test('1000 edits, filtered bulk selection, manual choices, and a different field',async()=>{
+    const {reviewRows,bulk}=await import('../src/lib/direct/review.mjs');
+    function build(text){
+        const data=sample();
+        data.exams.r.questions=Array.from({length:1000},(_,id)=>({id,year:2025+id%2,explanation:text,genre:text}));
+        return data;
+    }
+    const data=build('L'),local=await snapshot(data);
+    const plan=await inspect(local,packet(await snapshot(build('R')),a,b,await snapshot(build('A'))),b);
+    const rows=reviewRows({local,plan,data});
+    assert.equal(rows.length,2000);
+    const selection=rows.filter(r=>r.year==='2025' && r.field==='genre');
+    const first=selection[0].id;
+    const next=bulk(selection,{[first]:'local'},'remote');
+    assert.equal(next[first],'local');
+    assert.equal(Object.keys(next).length,500);
+    assert.throws(()=>merge(data,local,plan,next));
+    const result=merge(data,local,plan,bulk(rows,next,'local'));
+    assert.equal(result.exams.r.questions[2].genre,'R');
+    assert.equal(result.exams.r.questions[2].explanation,'L');
+});
+
+test('a legacy reply uses the original wire hash and old pending requests work',async()=>{
+    const {digest}=await import('../src/lib/direct/fields.mjs');
+    const {legacyReply}=await import('../src/lib/direct/protocol.mjs');
+    const local=await snapshot(sample('original'));
+    const sent=packet(local,a,b);
+    for(const [key,value] of sent.changes) sent.hashes[key]=await digest(JSON.stringify(value));
+    const reply=await legacyReply(await snapshot(sample('modified')),b,sent);
+    const plan=await inspect(local,reply,a,{id:sent.id,to:b,hashes:sent.hashes});
+    assert.equal(plan.conflicts.length,0);
+    assert.equal(merge(sample('original'),local,plan,{}).exams.r.questions[0].explanation,'modified');
+});
+
+test('reply merges an independent edit made after request; changing the same item asks',async()=>{
+    const original=await snapshot(sample('first'));
+    const pending={id:crypto.randomUUID(),to:b,hashes:original.hashes,fields:original.fields};
+    const reply=packet(await snapshot(sample('peer edit')),b,a,original.hashes,pending.id);
+    const mine=sample('first');
+    mine.exams.r.questions[0].genre='追加';
+    const now=await snapshot(mine);
+    const plan=await inspect(now,reply,a,pending);
+    assert.equal(plan.conflicts.length,0);
+    assert.deepEqual(merge(mine,now,plan,{}).exams.r.questions[0],
+        {id:5,explanation:'peer edit',genre:'追加'});
+    assert.equal((await inspect(await snapshot(sample('mine')),reply,a,pending)).conflicts.length,1);
+});
