@@ -116,6 +116,7 @@ try{
         },{includeFile,bytes:Array.from(bytes)});
     }
     if(pdfFile||pdfUpgrade) await seedAppendix(pdfFile);
+    let desktopCodes;
     async function checkInventory(p,missing){
         const toggle=p.getByText('画像・巻末図PDFの保存状況',{exact:true});
         await toggle.click();
@@ -124,6 +125,14 @@ try{
         await p.getByText('問題画像　1 / 1件',{exact:true}).waitFor();
         await p.getByText('巻末図PDF　'+(missing?0:1)+' / 1件',{exact:true}).waitFor();
         if(missing) await p.getByText(/appendix.pdf（未保存）/).waitFor();
+        await p.getByRole('button',{name:'照合コードを作成'}).click();
+        const codes=p.locator('#direct-sync details').filter({hasText:'画像・巻末図PDFの保存状況'}).locator('code');
+        await codes.first().waitFor();
+        const values=await codes.allTextContents();
+        assert.equal(values.length,missing?1:2);
+        if(p===a) desktopCodes=values;
+        else assert.deepEqual(values,desktopCodes.slice(0,values.length));
+        console.log('PASS comparison codes',missing?'missing PDF excluded':'both categories');
         await toggle.click();
     }
     async function checkAppendix(){

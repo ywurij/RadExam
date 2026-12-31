@@ -16,7 +16,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('message', event => {
     if (event.data === 'release') event.ports[0]?.postMessage({
-        build:VERSION.slice(0,12), notes:'直接同期から、端末内の問題画像と巻末図PDFの保存状況を確認できます。'
+        build:VERSION.slice(0,12), notes:'直接同期で画像と巻末図PDFの照合コードを作成し、端末間で内容を比較できます。'
     });
     if (event.data === 'activate') event.waitUntil(self.skipWaiting());
 });

@@ -1,8 +1,8 @@
 import {collectReferencedImageKeys} from '../backupData.mjs';
 import {dataUrlToBlob} from '../dataUrl.mjs';
-import {appendixRefs} from './pdfs.mjs';
+import {appendixRefs,blockHash,pdfBlock} from './pdfs.mjs';
 
-async function probe(read,key,pdf){
+async function probe(read,key,pdf,verify,signal){
     try{
         const value=await read(key);
         if(value==null) return {reason:'未保存'};
@@ -10,14 +10,21 @@ async function probe(read,key,pdf){
             value instanceof ArrayBuffer||ArrayBuffer.isView(value)?new Blob([value]):value;
         if(!(blob instanceof Blob)||!blob.size) return {reason:'空または形式不明'};
         if(pdf && !(await blob.slice(0,1024).text()).includes('%PDF-')) return {reason:'PDF形式を確認できません'};
-        return {bytes:blob.size};
+        if(!verify) return {bytes:blob.size};
+        const blocks=[];
+        for(let offset=0;offset<blob.size;offset+=pdfBlock){
+            signal?.throwIfAborted();
+            blocks.push(await blockHash(blob.slice(offset,offset+pdfBlock)));
+        }
+        return {bytes:blob.size,blocks};
     }catch{
+        signal?.throwIfAborted();
         return {reason:'読み取りエラー'};
     }
 }
 
 // Count each referenced local file once. Never enumerate unrelated original PDFs.
-export async function inventory(exams,readImage,readPdf){
+export async function inventory(exams,readImage,readPdf,{verify=false,signal,progress}={}){
     const images=new Map(),pdfs=new Map();
     for(const [id,exam] of Object.entries(exams)){
         for(const q of exam.questions||[]){
@@ -32,17 +39,31 @@ export async function inventory(exams,readImage,readPdf){
         }
     }
     async function inspect(refs,read,pdf){
-        const entries=[...refs],issues=[];
+        const entries=[...refs],issues=[],rows=[];
+        const width=verify?2:4;
         let bytes=0;
-        for(let i=0;i<entries.length;i+=4){
-            const batch=entries.slice(i,i+4);
-            const results=await Promise.all(batch.map(([key])=>probe(read,key,pdf)));
+        for(let i=0;i<entries.length;i+=width){
+            signal?.throwIfAborted();
+            const batch=entries.slice(i,i+width);
+            const results=await Promise.all(batch.map(([key])=>probe(read,key,pdf,verify,signal)));
             results.forEach((result,j)=>{
                 if(result.reason) issues.push({location:batch[j][1],reason:result.reason});
-                else bytes+=result.bytes;
+                else {
+                    bytes+=result.bytes;
+                    if(verify) rows.push([batch[j][0],result.bytes,result.blocks]);
+                }
             });
+            progress?.(pdf?'巻末図PDF':'問題画像',i+batch.length,entries.length);
         }
-        return {total:entries.length,bytes,issues};
+        const summary={total:entries.length,bytes,issues};
+        if(verify && rows.length && !issues.length){
+            // Stable across insertion order, OS locales and Blob/data URL storage.
+            rows.sort(([a],[b])=>a<b?-1:a>b?1:0);
+            const hash=await blockHash(new Blob([JSON.stringify([1,pdf,rows])]));
+            summary.code=Array.from(atob(hash).slice(0,8),c=>c.charCodeAt(0).toString(16).padStart(2,'0'))
+                .join('').toUpperCase().match(/.{4}/g).join('-');
+        }
+        return summary;
     }
     return {images:await inspect(images,readImage,false),pdfs:await inspect(pdfs,readPdf,true)};
 }

@@ -18,30 +18,47 @@ function MediaCheck({disabled}){
     const [result,setResult]=useState(null);
     const [message,setMessage]=useState('');
     const [checking,setChecking]=useState(false);
-    async function check(){
+    const active=useRef(null);
+    useEffect(()=>()=>active.current?.abort(),[]);
+    async function check(verify){
+        const controller=new AbortController();
+        active.current=controller;
         setChecking(true);
         setResult(null);
         setMessage('この端末の保存状況を確認中…');
         try{
-            const data=await inspectDirectMedia();
+            const data=await inspectDirectMedia({
+                verify,signal:controller.signal,
+                progress:(type,n,total)=>setMessage(type+'を確認中 '+n+' / '+total+'件'),
+            });
+            if(controller.signal.aborted) return;
             const missing=data.images.issues.length+data.pdfs.issues.length;
             setResult(data);
             setMessage(!data.images.total&&!data.pdfs.total?'対象の画像・PDFがありません。':
                 missing?'要確認 '+missing+'件':'不足はありません。');
         }catch{
+            if(controller.signal.aborted) return;
             setMessage('問題データを読み取れませんでした。再起動してお試しください。');
-        }finally{setChecking(false);}
+        }finally{
+            active.current=null;
+            if(controller.signal.aborted) setMessage('確認を中止しました。');
+            setChecking(false);
+        }
     }
     return <details className={styles.history}>
         <summary>画像・巻末図PDFの保存状況</summary>
-        <small>この端末の問題から参照されるファイルを重複なしで数えます。保存の有無とサイズ、PDFの先頭を調べます。全ページの表示や端末間の一致は確認しません。</small>
-        <div><button type="button" disabled={disabled||checking} onClick={check}>この端末を確認</button></div>
+        <small>この端末の問題が参照するファイルを重複なしで数えます。内容も確認する場合は両端末で照合コードを作成し、種類ごとに比較してください。ファイルの保存キーと全データを端末内で読み取ります。</small>
+        <div><button type="button" disabled={disabled||checking} onClick={()=>check(false)}>この端末を確認</button>
+            <button type="button" disabled={disabled||checking} onClick={()=>check(true)}>照合コードを作成</button>
+            {checking && <button type="button" onClick={()=>active.current?.abort()}>確認を中止</button>}
+        </div>
         <strong role="status">{message}</strong>
         {result && [['images','問題画像'],['pdfs','巻末図PDF']].map(([key,title])=>{
             const {total,bytes,issues}=result[key];
             return <section key={key}>
                 <strong>{title}　{total-issues.length} / {total}件</strong>
                 <div>確認できた容量　{bytes.toLocaleString('ja-JP')} バイト</div>
+                {result[key].code && <div>照合コード　<code>{result[key].code}</code></div>}
                 {!!issues.length && <>
                     <ol>{issues.map(({location,reason},i)=><li key={i}>{location}（{reason}）</li>)}</ol>
                     <small>各ファイルの参照先を1問ずつ表示しています。{key==='pdfs'?'未保存の場合は元PDFのあるPCと同期し、再確認してください。':'画像を表示できる端末でバックアップを保存してください。'}</small>

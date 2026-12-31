@@ -30,3 +30,31 @@ test('empty library does not request any files',async()=>{
     const data=await inventory({});
     assert.equal(data.images.total+data.pdfs.total,0);
 });
+
+test('verification detects same-size edits including the final PDF block, without exposing incomplete codes',async()=>{
+    const check=(image,last)=>inventory(exams,()=>image,()=>new Blob(['%PDF-',new Uint8Array(4194304),last]),{verify:true});
+    const first=await check(new Blob(['a']),'x');
+    const changed=await check(new Blob(['b']),'y');
+    for(const kind of ['images','pdfs']){
+        assert.match(first[kind].code,/^[A-F0-9]{4}(-[A-F0-9]{4}){3}$/);
+        assert.equal(first[kind].bytes,changed[kind].bytes);
+        assert.notEqual(first[kind].code,changed[kind].code);
+    }
+    const missing=await inventory(exams,()=>'data:image/png;base64,YQ==',()=>null,{verify:true});
+    assert.equal(missing.images.code,first.images.code);
+    assert.equal(missing.pdfs.code,undefined);
+});
+test('verification is independent of insertion order but detects swapped image assignments',async()=>{
+    const check=(keys,reverse)=>inventory({r:{questions:keys.map(storageKey=>({images:[{storageKey}]}))}},
+        k=>new Blob([reverse?(k==='a'?'b':'a'):k]),()=>null,{verify:true});
+    const first=await check(['a','b']);
+    assert.equal(first.images.code,(await check(['b','a'])).images.code);
+    assert.notEqual(first.images.code,(await check(['a','b'],true)).images.code);
+});
+test('cancellation stops before the next media read',async()=>{
+    const controller=new AbortController();
+    let pdfRead=false;
+    await assert.rejects(inventory(exams,()=>new Blob(['a']),()=>{pdfRead=true;},
+        {verify:true,signal:controller.signal,progress:()=>controller.abort()}),{name:'AbortError'});
+    assert.equal(pdfRead,false);
+});

@@ -532,10 +532,11 @@ const collectStoreEntries = async store => {
     return entries;
 };
 
-export const inspectDirectMedia = async () => inventory(
+export const inspectDirectMedia = async options => inventory(
     Object.fromEntries(await collectStoreEntries(examsStore)),
     key=>imageStore.getItem(key),
-    async key=>(await pdfStore.getItem(key))?.blob
+    async key=>(await pdfStore.getItem(key))?.blob,
+    options
 );
 
 const collectLocalSyncSeedData = async () => {
