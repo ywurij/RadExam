@@ -116,7 +116,21 @@ try{
         },{includeFile,bytes:Array.from(bytes)});
     }
     if(pdfFile||pdfUpgrade) await seedAppendix(pdfFile);
+    async function checkInventory(p,missing){
+        const toggle=p.getByText('画像・巻末図PDFの保存状況',{exact:true});
+        await toggle.click();
+        await p.getByRole('button',{name:'この端末を確認'}).click();
+        await p.getByText(missing?'要確認 1件':'不足はありません。',{exact:true}).waitFor();
+        await p.getByText('問題画像　1 / 1件',{exact:true}).waitFor();
+        await p.getByText('巻末図PDF　'+(missing?0:1)+' / 1件',{exact:true}).waitFor();
+        if(missing) await p.getByText(/appendix.pdf（未保存）/).waitFor();
+        await toggle.click();
+    }
     async function checkAppendix(){
+        if(pdfUpgrade){
+            await checkInventory(b,false);
+            console.log('PASS media inventory after PDF backfill');
+        }
         const keys=await b.evaluate(async()=>{
             const open=indexedDB.open('RadTestLocal');
             const db=await new Promise(resolve=>{open.onsuccess=()=>resolve(open.result);});
@@ -161,6 +175,11 @@ try{
         if(!process.argv.includes('--large')) await db(b,'edit');
         if(!ip)throw Error('No private IP for local RTC test');
         for(const p of pages)await p.getByText('同じLANでQR接続',{exact:true}).click();
+        if(pdfUpgrade){
+            await checkInventory(a,false);
+            await checkInventory(b,true);
+            console.log('PASS missing PDF identified before QR');
+        }
         await a.getByText('QRコードを表示',{exact:true}).click();
         const image=await a.locator('svg:has(path)').filter({visible:true}).first().screenshot();
         if(process.argv.includes('--camera')){

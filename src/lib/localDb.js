@@ -1,3 +1,4 @@
+import {inventory} from './direct/inventory.mjs';
 import {appendixRefs} from './direct/pdfs.mjs';
 import localforage from 'localforage';
 import {
@@ -530,6 +531,12 @@ const collectStoreEntries = async store => {
     });
     return entries;
 };
+
+export const inspectDirectMedia = async () => inventory(
+    Object.fromEntries(await collectStoreEntries(examsStore)),
+    key=>imageStore.getItem(key),
+    async key=>(await pdfStore.getItem(key))?.blob
+);
 
 const collectLocalSyncSeedData = async () => {
     const exams = {};

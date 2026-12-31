@@ -2,6 +2,7 @@
 
 import {useState,useEffect,useRef,useEffectEvent} from 'react';
 import { textFile, textLimit } from '@/lib/direct/share.mjs';
+import {inspectDirectMedia} from '@/lib/localDb';
 import DirectScanner from './DirectScanner';
 import DirectReview from './DirectReview';
 import {QRCodeSVG} from 'qrcode.react';
@@ -12,6 +13,43 @@ import {describeCounts} from '@/lib/direct/history.mjs';
 import {retryCache} from '@/lib/direct/bulk.mjs';
 import {connection} from '@/lib/direct/rtc.mjs';
 import styles from './DirectSync.module.scss';
+
+function MediaCheck({disabled}){
+    const [result,setResult]=useState(null);
+    const [message,setMessage]=useState('');
+    const [checking,setChecking]=useState(false);
+    async function check(){
+        setChecking(true);
+        setResult(null);
+        setMessage('この端末の保存状況を確認中…');
+        try{
+            const data=await inspectDirectMedia();
+            const missing=data.images.issues.length+data.pdfs.issues.length;
+            setResult(data);
+            setMessage(!data.images.total&&!data.pdfs.total?'対象の画像・PDFがありません。':
+                missing?'要確認 '+missing+'件':'不足はありません。');
+        }catch{
+            setMessage('問題データを読み取れませんでした。再起動してお試しください。');
+        }finally{setChecking(false);}
+    }
+    return <details className={styles.history}>
+        <summary>画像・巻末図PDFの保存状況</summary>
+        <small>この端末の問題から参照されるファイルを重複なしで数えます。保存の有無とサイズ、PDFの先頭を調べます。全ページの表示や端末間の一致は確認しません。</small>
+        <div><button type="button" disabled={disabled||checking} onClick={check}>この端末を確認</button></div>
+        <strong role="status">{message}</strong>
+        {result && [['images','問題画像'],['pdfs','巻末図PDF']].map(([key,title])=>{
+            const {total,bytes,issues}=result[key];
+            return <section key={key}>
+                <strong>{title}　{total-issues.length} / {total}件</strong>
+                <div>確認できた容量　{bytes.toLocaleString('ja-JP')} バイト</div>
+                {!!issues.length && <>
+                    <ol>{issues.map(({location,reason},i)=><li key={i}>{location}（{reason}）</li>)}</ol>
+                    <small>各ファイルの参照先を1問ずつ表示しています。{key==='pdfs'?'未保存の場合は元PDFのあるPCと同期し、再確認してください。':'画像を表示できる端末でバックアップを保存してください。'}</small>
+                </>}
+            </section>;
+        })}
+    </details>;
+}
 
 function endpoint(peer){
     return (peer.alias||peer.name||'未命名')+'（'+peer.id.slice(0,8)+'）';
@@ -383,6 +421,7 @@ export default function DirectSync(){
             </fieldset>
             <small>名前は接続相手に表示されます。同名の場合はIDも確認してください。</small>
         </details>}
+        {!busy && !ready && !code && !entry && <MediaCheck disabled={!!(waiting||incoming||output)}/>}
         <details><summary>転送上限とバックアップ</summary><small>新版同士のQR同期は片道1 GiBまで（画像1枚32 MiB、画像・PDFを除く情報64 MiB）。旧版との同期・ファイルは256 MiB、モバイル共有は変換前32 MiBまで。</small>
         </details>
         <details><summary>同期範囲と注意点</summary><p>問題・画像・正解・解説・演習履歴・中断履歴を双方向で共有します。核医学の巻末図を表示するため、参照先のPDFはファイル全体を送ります。削除は伝わらず、相手に残った項目が復元されることがあります。</p></details>
