@@ -10,7 +10,7 @@ const safe = k => typeof k === 'string' && k.length && k.length <= 4096 &&
     !['__proto__','constructor','prototype'].includes(k);
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const uuid = s => typeof s === 'string' && /^[a-f0-9-]{36}$/.test(s);
-export async function snapshot(data,report) {
+export async function snapshot(data,report,{startScan=localScan}={}) {
     const values = {};
     function add(parts, value) {
         const key = JSON.stringify(parts);
@@ -34,9 +34,9 @@ export async function snapshot(data,report) {
     const keys=Object.keys(values);
     const blobs=keys.filter(k=>values[k] instanceof Blob);
     const rest=keys.filter(k=>!(values[k] instanceof Blob));
-    const scan=localScan();
+    const scan=await startScan();
     async function check(key){
-        const fp=await scan.read(key,JSON.parse(key)[0],values[key]);
+        const fp=await scan.read(JSON.parse(key)[0],values[key]);
         hashes[key]=fp.hash;
         fields[key]=fp.fields;
     }
@@ -55,7 +55,7 @@ export async function snapshot(data,report) {
             report?.('画像・PDFの差分を確認中 '+end+' / '+blobs.length+' 件');
         done=end;
     }
-    scan.finish();
+    await scan.finish();
     return {values,hashes,fields,...(data.directPdfs?{appendix:1}:{})};
 }
 

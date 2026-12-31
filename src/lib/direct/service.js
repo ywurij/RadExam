@@ -1,3 +1,4 @@
+import {createScanCache} from './fields.mjs';
 import {exchangeSummary,confirmedInfo} from './history.mjs';
 import {prepareBulk} from './bulk.mjs';
 import localforage from 'localforage';
@@ -7,6 +8,8 @@ import { snapshot, packet, inspect, merge, seal, openPacket, legacyReply } from 
 import { isMobileTarget } from '../appTarget';
 
 const store=localforage.createInstance({name:'RadExamDirect',storeName:'peers'});
+// File exchange uses data URLs. Keep its temporary index separate from QR Blob scans.
+const qrOptions={startScan:createScanCache(store)};
 const read=(directBlobs,directPdfs)=>exportAllLocalData({includePdfs:false,directBlobs,directPdfs});
 export const device=()=>{
     const key='radexam.direct.id';
@@ -43,7 +46,7 @@ const lock=fn=>navigator.locks ? navigator.locks.request('radexam-direct',fn) : 
 export function request(to,password,connected=null,automatic=false,bulk=false,report,appendix=!connected){
     return lock(async()=>{
         const startedAt=Date.now();
-        const local=await snapshot(await read(bulk,appendix),report);
+        const local=await snapshot(await read(bulk,appendix),report,bulk?qrOptions:undefined);
         const saved=to ? await store.getItem('peer:'+to) : null;
         if(automatic && (saved?.version!==2 || !Object.keys(saved.hashes).length)){
             throw Error('同期履歴がありません。手動で全件を確認してください。');
@@ -63,7 +66,7 @@ export async function preview(blob,password,connected=null,report){
     if(connected && msg.from!==connected) throw Error('接続相手が一致しません。');
     if (await store.getItem('seen:'+msg.id)) throw Error('このデータは反映済みです。新しい依頼を作成してください。');
     const data=await read(bulk,msg.appendix===1);
-    const local=await snapshot(data,report);
+    const local=await snapshot(data,report,bulk?qrOptions:undefined);
     const pending=msg.replyTo ? await store.getItem('pending') : null;
     const plan=await inspect(local,msg,device(),pending);
     return {msg,data,local,plan,password,pending,bulk,report,viaQR};
@@ -88,12 +91,12 @@ export function applyPreview({msg,data,local,plan,password,pending,bulk,report,v
             (msg.replyTo && (await store.getItem('pending'))?.id!==msg.replyTo)) throw Error('この同期は終了しています。');
         const after=prepareDirectData(merge(data,local,plan,choices),data);
         // An empty merge leaves the preview intact. Still reread storage below before confirming.
-        const result=plan.records.size ? await snapshot(after) : local;
+        const result=plan.records.size ? await snapshot(after,undefined,bulk?qrOptions:undefined) : local;
         const response=msg.replyTo ? null : plan.legacy ? await legacyReply(result,device(),msg)
             : packet(result,device(),msg.from,msg.hashes,msg.id,identity().name);
         const reply=response ? await (bulk?prepareBulk:seal)(response,password) : null;
         const fresh=await read(bulk,msg.appendix===1);
-        const current=await snapshot(fresh,report);
+        const current=await snapshot(fresh,report,bulk?qrOptions:undefined);
         const differs=(a,b)=>Object.keys(a).length!==Object.keys(b).length ||
             Object.keys(a).some(key=>a[key]!==b[key]);
         if (differs(current.hashes,local.hashes)) {

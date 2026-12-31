@@ -48,27 +48,59 @@ async function imageFingerprint(blob){
     return fingerprint('images',url);
 }
 // Local snapshots only. Never trust a filename, size or timestamp as a content key.
-// Keep only digests in memory, and replace the index after each successful scan.
-let previous=new Map();
-export function localScan(){
-    const next=new Map();
-    return {
-        async read(key,type,value){
-            let signature;
-            if(type==='images' && value instanceof Blob){
-                if(value.size>32*1024*1024) throw Error('同期できる画像は1枚32 MiBまでです。');
-                signature=value.type+':'+await blockHash(value);
-            }else if(type==='question'||type==='progress'){
-                signature=await digest(stable(fieldsOf(type,value)));
-            }else return fingerprint(type,value);
-            const old=previous.get(key);
-            const result=old?.signature===signature ? old.result : await fingerprint(type,value);
-            if(next.size<20000) next.set(key,{signature,result});
-            return {hash:result.hash,fields:{...result.fields}};
-        },
-        finish(){previous=next;},
+// Bump the version if fieldsOf, canonicalization or the wire fingerprint changes.
+const cacheKey='local-scan', version=1, maxChars=4*1024*1024, maxEntries=20000;
+export function createScanCache(store){
+    let previous;
+    async function restore(){
+        if(!store) return new Map();
+        try{
+            const saved=await store.getItem(cacheKey);
+            if(saved?.version===version && typeof saved.body==='string' && saved.body.length<=maxChars &&
+                await digest(saved.body)===saved.checksum){
+                const rows=JSON.parse(saved.body);
+                const valid=s=>typeof s==='string' && /^[A-Za-z0-9+/]{43}=$/.test(s);
+                if(Array.isArray(rows) && rows.length<=maxEntries && rows.every(([id,fp])=>
+                    typeof id==='string' && valid(fp.hash) && fp.fields && typeof fp.fields==='object' &&
+                    !Array.isArray(fp.fields) && Object.values(fp.fields).every(valid))) return new Map(rows);
+            }
+        }catch{ /* Missing or damaged cache: recompute from local records. */ }
+        return new Map();
+    }
+    return async function start(){
+        const prior=previous??await restore(), next=new Map();
+        let changed=false;
+        return {
+            async read(type,value){
+                let id;
+                if(type==='images' && value instanceof Blob){
+                    if(value.size>32*1024*1024) throw Error('同期できる画像は1枚32 MiBまでです。');
+                    id='images:'+value.type+':'+await blockHash(value);
+                }else if(type==='question'||type==='progress'){
+                    id=type+':'+await digest(stable(fieldsOf(type,value)));
+                }else return fingerprint(type,value);
+                const old=prior.get(id);
+                const result=old??await fingerprint(type,value);
+                if(next.size<maxEntries){
+                    next.set(id,result);
+                    if(!old) changed=true;
+                }
+                return {hash:result.hash,fields:{...result.fields}};
+            },
+            async finish(){
+                previous=next;
+                if(!store || (!changed && prior.size===next.size)) return;
+                try{
+                    const body=JSON.stringify([...next]);
+                    if(body.length<=maxChars){
+                        await store.setItem(cacheKey,{version,body,checksum:await digest(body)});
+                    }else await store.removeItem(cacheKey);
+                }catch{ /* Cache writes are optional, including when storage is full. */ }
+            },
+        };
     };
 }
+export const localScan=createScanCache();
 
 export async function fingerprint(type,value) {
     if(type==='images' && value instanceof Blob){

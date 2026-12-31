@@ -1,3 +1,4 @@
+import {createScanCache} from '../src/lib/direct/fields.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {snapshot, packet, seal, openPacket, inspect, merge} from '../src/lib/direct/protocol.mjs';
@@ -216,4 +217,33 @@ test('cached local field hashes remain independent of previously returned snapsh
     const original=before.fields[key].explanation;
     before.fields[key].explanation='changed';
     assert.equal((await snapshot(sample())).fields[key].explanation,original);
+});
+
+test('QR comparison cache survives restart without storing question text or image bytes',async()=>{
+    let saved,writes=0;
+    const store={
+        getItem:async()=>structuredClone(saved),
+        setItem:async(_,value)=>{saved=structuredClone(value);writes++;},
+    };
+    const data=sample('private explanation');
+    data.images.pic=new Blob(['private image'],{type:'image/png'});
+    const restart=()=>snapshot(structuredClone(data),null,{startScan:createScanCache(store)});
+    const first=await restart();
+    assert.equal(writes,1);
+    assert.doesNotMatch(saved.body,/private|設問|pic|試験/);
+    assert.deepEqual((await restart()).hashes,first.hashes);
+    assert.equal(writes,1);
+    data.images.pic=new Blob(['private IMAGE'],{type:'image/png'});
+    data.exams.r.questions[0].explanation='another explanation';
+    const updated=await restart();
+    assert.equal(packet(updated,a,b,first).changes.length,2);
+    assert.equal(writes,2);
+    saved.body=saved.body.replace('images','broken');
+    assert.deepEqual((await restart()).hashes,updated.hashes);
+    assert.equal(writes,3);
+    saved.version=0;
+    assert.deepEqual((await restart()).hashes,updated.hashes);
+    assert.equal(writes,4);
+    store.getItem=store.setItem=async()=>{throw Error('storage unavailable');};
+    assert.deepEqual((await restart()).hashes,updated.hashes);
 });

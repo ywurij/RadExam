@@ -206,6 +206,23 @@ try{
                 await p.getByRole('button',{name:/との自動同期を許可/}).click();
                 await p.getByText(/この端末で許可しました/).waitFor();
             }
+            if(process.argv.includes('--restart')){
+                for(const p of [a,b]){
+                    await p.reload();
+                    const saved=await p.evaluate(()=>new Promise((resolve,reject)=>{
+                        const req=indexedDB.open('RadExamDirect');
+                        req.onsuccess=()=>{
+                            const db=req.result;
+                            const get=db.transaction('peers').objectStore('peers').get('local-scan');
+                            get.onsuccess=()=>{resolve(get.result);db.close();};
+                            get.onerror=()=>reject(get.error);
+                        };
+                    }));
+                    assert.ok(JSON.parse(saved.body).length);
+                    await p.getByRole('button',{name:'同じLANでQR接続',pressed:true}).waitFor();
+                }
+                console.log('PASS local comparison index survived both reloads');
+            }
             await b.exposeFunction('postAnswer',async address=>{
                 const endpoint=new URL(address);
                 endpoint.hostname='127.0.0.1';
