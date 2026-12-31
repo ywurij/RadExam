@@ -116,6 +116,16 @@ try{
         },{includeFile,bytes:Array.from(bytes)});
     }
     if(pdfFile||pdfUpgrade) await seedAppendix(pdfFile);
+    async function records(p){
+        const toggle=p.getByText('問題・演習状況の照合',{exact:true});
+        await toggle.click();
+        await p.getByRole('button',{name:'問題・演習の照合コードを作成'}).click();
+        await p.getByText('中断履歴　0件',{exact:true}).waitFor();
+        const codes=await p.locator('#direct-sync details').filter({hasText:'問題・演習状況の照合'}).locator('code').allTextContents();
+        assert.equal(codes.length,3);
+        await toggle.click();
+        return codes;
+    }
     let desktopCodes;
     async function checkInventory(p,missing){
         const toggle=p.getByText('画像・巻末図PDFの保存状況',{exact:true});
@@ -137,6 +147,8 @@ try{
     }
     async function checkAppendix(){
         if(pdfUpgrade){
+            assert.deepEqual(await records(a),await records(b));
+            console.log('PASS record codes match after QR');
             await checkInventory(b,false);
             console.log('PASS media inventory after PDF backfill');
         }
@@ -185,6 +197,10 @@ try{
         if(!ip)throw Error('No private IP for local RTC test');
         for(const p of pages)await p.getByText('同じLANでQR接続',{exact:true}).click();
         if(pdfUpgrade){
+            const mac=await records(a),mobile=await records(b);
+            assert.deepEqual(mac.slice(0,2),mobile.slice(0,2));
+            assert.notEqual(mac[2],mobile[2]);
+            console.log('PASS record codes isolate unsynced progress');
             await checkInventory(a,false);
             await checkInventory(b,true);
             console.log('PASS missing PDF identified before QR');

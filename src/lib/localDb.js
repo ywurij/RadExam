@@ -1,4 +1,4 @@
-import {inventory} from './direct/inventory.mjs';
+import {inventory,recordInventory} from './direct/inventory.mjs';
 import {appendixRefs} from './direct/pdfs.mjs';
 import localforage from 'localforage';
 import {
@@ -530,6 +530,11 @@ const collectStoreEntries = async store => {
         entries.push([String(key), value]);
     });
     return entries;
+};
+
+export const inspectDirectRecords = async options => {
+    const [exams,progress]=await Promise.all([collectStoreEntries(examsStore),collectStoreEntries(progressStore)]);
+    return recordInventory(Object.fromEntries(exams),Object.fromEntries(progress),getLocalResumableSessions(),options);
 };
 
 export const inspectDirectMedia = async options => inventory(

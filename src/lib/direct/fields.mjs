@@ -16,7 +16,7 @@ export const labels = {
     sourcePages:'参照ページ', choices:'選択肢・正解', progress:'演習履歴', name:'試験名',
 };
 
-function fieldsOf(type, value) {
+export function fieldsOf(type, value) {
     if (type !== 'progress' && type !== 'question') return {[type]:value};
     const groups = new Map();
     for(const key of Object.keys(value)){

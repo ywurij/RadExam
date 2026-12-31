@@ -2,7 +2,7 @@
 
 import {useState,useEffect,useRef,useEffectEvent} from 'react';
 import { textFile, textLimit } from '@/lib/direct/share.mjs';
-import {inspectDirectMedia} from '@/lib/localDb';
+import {inspectDirectMedia,inspectDirectRecords} from '@/lib/localDb';
 import DirectScanner from './DirectScanner';
 import DirectReview from './DirectReview';
 import {QRCodeSVG} from 'qrcode.react';
@@ -14,7 +14,7 @@ import {retryCache} from '@/lib/direct/bulk.mjs';
 import {connection} from '@/lib/direct/rtc.mjs';
 import styles from './DirectSync.module.scss';
 
-function MediaCheck({disabled}){
+function InventoryCheck({disabled,records=false}){
     const [result,setResult]=useState(null);
     const [message,setMessage]=useState('');
     const [checking,setChecking]=useState(false);
@@ -27,11 +27,16 @@ function MediaCheck({disabled}){
         setResult(null);
         setMessage('この端末の保存状況を確認中…');
         try{
-            const data=await inspectDirectMedia({
+            const data=await (records?inspectDirectRecords:inspectDirectMedia)({
                 verify,signal:controller.signal,
                 progress:(type,n,total)=>setMessage(type+'を確認中 '+n+' / '+total+'件'),
             });
             if(controller.signal.aborted) return;
+            if(records){
+                setResult(data);
+                setMessage('照合が完了しました。両端末の件数とコードを比較してください。');
+                return;
+            }
             const missing=data.images.issues.length+data.pdfs.issues.length;
             setResult(data);
             setMessage(!data.images.total&&!data.pdfs.total?'対象の画像・PDFがありません。':
@@ -46,14 +51,20 @@ function MediaCheck({disabled}){
         }
     }
     return <details className={styles.history}>
-        <summary>画像・巻末図PDFの保存状況</summary>
-        <small>この端末の問題が参照するファイルを重複なしで数えます。内容も確認する場合は両端末で照合コードを作成し、種類ごとに比較してください。ファイルの保存キーと全データを端末内で読み取ります。</small>
-        <div><button type="button" disabled={disabled||checking} onClick={()=>check(false)}>この端末を確認</button>
-            <button type="button" disabled={disabled||checking} onClick={()=>check(true)}>照合コードを作成</button>
+        <summary>{records?'問題・演習状況の照合':'画像・巻末図PDFの保存状況'}</summary>
+        {records?<small>問題には正解・解説・画像の参照先を含みます。お気に入りや正誤は演習状況に含みます。画像・PDF本体は別途確認してください。</small>:
+        <small>この端末の問題が参照するファイルを重複なしで数えます。内容も確認する場合は両端末で照合コードを作成し、種類ごとに比較してください。ファイルの保存キーと全データを端末内で読み取ります。</small>}
+        <div>{!records && <button type="button" disabled={disabled||checking} onClick={()=>check(false)}>この端末を確認</button>}
+            <button type="button" disabled={disabled||checking} onClick={()=>check(true)}>{records?'問題・演習の照合コードを作成':'照合コードを作成'}</button>
             {checking && <button type="button" onClick={()=>active.current?.abort()}>確認を中止</button>}
         </div>
         <strong role="status">{message}</strong>
-        {result && [['images','問題画像'],['pdfs','巻末図PDF']].map(([key,title])=>{
+        {result && records && [['exam','試験情報'],['question','問題'],['progress','演習状況'],['session','中断履歴']].map(([key,title])=>
+            <section key={key}>
+                <strong>{title}　{result[key].total}件</strong>
+                {result[key].code && <div>照合コード　<code>{result[key].code}</code></div>}
+            </section>)}
+        {result && !records && [['images','問題画像'],['pdfs','巻末図PDF']].map(([key,title])=>{
             const {total,bytes,issues}=result[key];
             return <section key={key}>
                 <strong>{title}　{total-issues.length} / {total}件</strong>
@@ -438,7 +449,10 @@ export default function DirectSync(){
             </fieldset>
             <small>名前は接続相手に表示されます。同名の場合はIDも確認してください。</small>
         </details>}
-        {!busy && !ready && !code && !entry && <MediaCheck disabled={!!(waiting||incoming||output)}/>}
+        {!busy && !ready && !code && !entry && <>
+            <InventoryCheck records disabled={!!(waiting||incoming||output)}/>
+            <InventoryCheck disabled={!!(waiting||incoming||output)}/>
+        </>}
         <details><summary>転送上限とバックアップ</summary><small>新版同士のQR同期は片道1 GiBまで（画像1枚32 MiB、画像・PDFを除く情報64 MiB）。旧版との同期・ファイルは256 MiB、モバイル共有は変換前32 MiBまで。</small>
         </details>
         <details><summary>同期範囲と注意点</summary><p>問題・画像・正解・解説・演習履歴・中断履歴を双方向で共有します。核医学の巻末図を表示するため、参照先のPDFはファイル全体を送ります。削除は伝わらず、相手に残った項目が復元されることがあります。</p></details>

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {inventory} from '../src/lib/direct/inventory.mjs';
+import {inventory,recordInventory} from '../src/lib/direct/inventory.mjs';
 
 const page={sourceType:'nuclear-appendix',pdfName:'図.pdf',pdfYear:2025,pageNumber:1};
 const exams={r:{name:'試験',questions:[1,2].map(id=>({
@@ -57,4 +57,32 @@ test('cancellation stops before the next media read',async()=>{
     await assert.rejects(inventory(exams,()=>new Blob(['a']),()=>{pdfRead=true;},
         {verify:true,signal:controller.signal,progress:()=>controller.abort()}),{name:'AbortError'});
     assert.equal(pdfRead,false);
+});
+
+test('record codes isolate edits, ignore update timestamps and preserve session time',async()=>{
+    const check=(q={},p={},time=1)=>recordInventory({r:{name:'試験',questions:[{id:1,options:['a','b'],...q}]}},
+        {k:{isLiked:true,...p}},[{id:'s',time}]);
+    const original=await check();
+    assert.deepEqual(await check({updatedAt:4},{updatedAt:5}),original);
+    for(const edit of [{explanation:'追記'},{answer:'b'},{options:['b','a']},{genre:'胸部'}]){
+        const result=await check(edit);
+        assert.notEqual(result.question.code,original.question.code);
+        assert.deepEqual({...result,question:original.question},original);
+    }
+    const liked=await check({},{isLiked:false});
+    assert.notEqual(liked.progress.code,original.progress.code);
+    assert.deepEqual(liked.question,original.question);
+    assert.notEqual((await check({},{},2)).session.code,original.session.code);
+});
+test('record codes are independent of load order across batches and empty categories have no code',async()=>{
+    const questions=Array.from({length:150},(_,id)=>({id,question:String(id)}));
+    const check=()=>recordInventory({a:{questions}},{},[]);
+    const first=await check();
+    questions.reverse();
+    assert.deepEqual(await check(),first);
+    assert.equal(first.question.total,150);
+    assert.deepEqual(first.session,{total:0,code:null});
+    assert.match(first.exam.code,/^[A-F0-9]{4}(-[A-F0-9]{4}){3}$/);
+    questions[0].question='変更';
+    assert.notEqual((await check()).question.code,first.question.code);
 });

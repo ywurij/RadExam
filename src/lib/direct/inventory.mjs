@@ -1,6 +1,10 @@
+import {fieldsOf,stable,digest} from './fields.mjs';
 import {collectReferencedImageKeys} from '../backupData.mjs';
 import {dataUrlToBlob} from '../dataUrl.mjs';
 import {appendixRefs,blockHash,pdfBlock} from './pdfs.mjs';
+
+const shortCode=hash=>Array.from(atob(hash).slice(0,8),c=>c.charCodeAt(0).toString(16).padStart(2,'0'))
+                .join('').toUpperCase().match(/.{4}/g).join('-');
 
 async function probe(read,key,pdf,verify,signal){
     try{
@@ -60,10 +64,34 @@ export async function inventory(exams,readImage,readPdf,{verify=false,signal,pro
             // Stable across insertion order, OS locales and Blob/data URL storage.
             rows.sort(([a],[b])=>a<b?-1:a>b?1:0);
             const hash=await blockHash(new Blob([JSON.stringify([1,pdf,rows])]));
-            summary.code=Array.from(atob(hash).slice(0,8),c=>c.charCodeAt(0).toString(16).padStart(2,'0'))
-                .join('').toUpperCase().match(/.{4}/g).join('-');
+            summary.code=shortCode(hash);
         }
         return summary;
     }
     return {images:await inspect(images,readImage,false),pdfs:await inspect(pdfs,readPdf,true)};
+}
+
+// Use the same record identities and field grouping as direct sync, without
+// populating its cache or touching the media stores.
+export async function recordInventory(exams,progress,sessions,options={}){
+    const groups={exam:[],question:[],progress:[],session:[]};
+    for(const [id,exam] of Object.entries(exams)){
+        groups.exam.push([id,{id:exam.id??id,name:exam.name??id}]);
+        for(const q of exam.questions) groups.question.push([JSON.stringify([id,String(q.id)]),q]);
+    }
+    groups.progress=Object.entries(progress);
+    groups.session=sessions.map(item=>[String(item.id),item]);
+    const results={};
+    for(const [type,rows] of Object.entries(groups)){
+        rows.sort(([a],[b])=>a<b?-1:a>b?1:0);
+        const hashes=[];
+        for(let i=0;i<rows.length;i+=64){
+            options.signal?.throwIfAborted();
+            const batch=rows.slice(i,i+64);
+            hashes.push(await digest(stable(batch.map(([key,value])=>[key,fieldsOf(type,value)]))));
+            options.progress?.({exam:'試験情報',question:'問題',progress:'演習状況',session:'中断履歴'}[type],i+batch.length,rows.length);
+        }
+        results[type]={total:rows.length,code:rows.length?shortCode(await digest(JSON.stringify([1,type,hashes]))):null};
+    }
+    return results;
 }
