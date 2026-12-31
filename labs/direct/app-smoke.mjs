@@ -201,6 +201,16 @@ try{
             await a.getByText('同期が完了しました。',{exact:true}).waitFor();
             for(const page of pages)assert.deepEqual(await db(page),['設問',false,5]);
             console.log('PASS QR + WebRTC delta');
+            for(const p of [a,b]){
+                const toggle=p.locator('summary').filter({hasText:'最終同期'});
+                await toggle.click();
+                const row=p.locator('#direct-sync li').filter({hasText:'QR　送信'}).first();
+                await row.getByText('送受信の内訳',{exact:true}).click();
+                assert.ok((await row.innerText()).includes((p===a?'受信':'送信')+'　演習状況 1件、画像・PDFなし'));
+                if(pdfUpgrade) assert.ok((await row.innerText()).includes((p===a?'送信':'受信')+'　巻末図PDF 1件'));
+                await toggle.click();
+            }
+            console.log('PASS QR history shows mirrored send and receive counts');
             if(pdfUpgrade||pdfFile) return checkAppendix();
             for(const p of pages){
                 await p.getByRole('button',{name:/との自動同期を許可/}).click();
@@ -239,6 +249,12 @@ try{
             await b.getByText('両端末で同期が完了しました。',{exact:true}).waitFor();
             for(const p of pages)assert.deepEqual(await db(p),['設問',true,5]);
             console.log('PASS trusted QR auto sync without send/apply taps');
+            if(process.argv.includes('--history')){
+                await scan();
+                await a.locator('#direct-sync li').first().getByText('変更なし',{exact:true}).waitFor({state:'attached'});
+                await b.locator('#direct-sync li').first().getByText('変更なし',{exact:true}).waitFor({state:'attached'});
+                console.log('PASS zero-delta history');
+            }
             if(c){
                 await c.exposeFunction('postAnswer',async address=>{
                     const endpoint=new URL(address);

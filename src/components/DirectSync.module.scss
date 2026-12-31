@@ -54,6 +54,8 @@
         padding:.45rem 0;font-size:.85rem;font-variant-numeric:tabular-nums;
         border-bottom:1px solid var(--border-color)}
     time {color:var(--text-secondary)}
+    .breakdown {flex-basis:100%;min-width:0;overflow-wrap:anywhere}
+    .breakdown summary {padding:.35rem 0}
     .pending {padding:.45rem;background:var(--warning-soft);color:var(--warning-text);border-radius:.5rem}
 }
 .guide {color:var(--text-secondary)}

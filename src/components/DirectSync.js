@@ -8,6 +8,7 @@ import {QRCodeSVG} from 'qrcode.react';
 import {isMobileTarget} from '@/lib/appTarget';
 import {canApply} from "@/lib/direct/trust.mjs";
 import {signingKeys,trusted,allowAuto,request,preview,applyPreview,peers,identity,rename,cleanName,confirmTransfer} from '@/lib/direct/service';
+import {describeCounts} from '@/lib/direct/history.mjs';
 import {retryCache} from '@/lib/direct/bulk.mjs';
 import {connection} from '@/lib/direct/rtc.mjs';
 import styles from './DirectSync.module.scss';
@@ -285,7 +286,7 @@ export default function DirectSync(){
         <small>自分の端末同士で使用してください。核医学の巻末図が参照するPDFも同期します。初回はバックアップを保存し、同期中は編集やクラウド同期を控えてください。</small>
         {known.some(p=>p.time||p.unconfirmed) && <details className={styles.history}>
             <summary>最終同期　{known.find(p=>p.time) ? new Date(known.find(p=>p.time).time).toLocaleString('ja-JP') : '完了未確認'}　／　同期履歴</summary>
-            <small>各端末の直近10回分。件数は問題・画像・演習履歴などを含みます。QRの所要時間は依頼作成から返信の反映までです。</small>
+            <small>各端末の直近10回分。件数は送受信した項目数です。画像・PDFの容量は元データの合計です。QRの所要時間は依頼作成から返信の反映までです。</small>
             {known.filter(p=>p.time||p.unconfirmed).map(p=><section key={p.id}>
                 <strong>{endpoint(p)}</strong>
                 <p>{p.automatic?'この端末で自動同期を許可済み':'手動確認'}　{p.time && new Date(p.time).toLocaleString('ja-JP')}</p>
@@ -293,6 +294,12 @@ export default function DirectSync(){
                 {!!p.history?.length && <ol>{p.history.map((item,i)=><li key={item.time+'-'+i}>
                     <time>{new Date(item.time).toLocaleString('ja-JP')}</time>
                     <span>{item.via}　送信 {item.sent??'—'}件 ／ 受信 {item.received}件{item.seconds!=null && '　'+item.seconds+'秒'}</span>
+                    {item.sent===0 && item.received===0 ? <small className={styles.breakdown}>変更なし</small> :
+                        item.incoming && <details className={styles.breakdown}>
+                            <summary>送受信の内訳</summary>
+                            <div>送信　{describeCounts(item.outgoing)}</div>
+                            <div>受信　{describeCounts(item.incoming)}</div>
+                        </details>}
                 </li>)}</ol>}
                 {p.automatic && <button type="button" disabled={busy||ready||!!code||!!entry} onClick={()=>run(()=>permission(p.id,null))}>自動同期を解除</button>}
             </section>)}

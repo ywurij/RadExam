@@ -16,7 +16,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('message', event => {
     if (event.data === 'release') event.ports[0]?.postMessage({
-        build:VERSION.slice(0,12), notes:'再起動後のQR同期でも、変更のない問題・演習状況・画像の差分確認を高速化しました。'
+        build:VERSION.slice(0,12), notes:'直接同期の履歴で、送受信した問題・演習状況・画像・巻末図PDFの内訳を確認できます。'
     });
     if (event.data === 'activate') event.waitUntil(self.skipWaiting());
 });

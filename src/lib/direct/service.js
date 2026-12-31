@@ -1,5 +1,5 @@
 import {createScanCache} from './fields.mjs';
-import {exchangeSummary,confirmedInfo} from './history.mjs';
+import {breakdown,exchangeSummary,confirmedInfo} from './history.mjs';
 import {prepareBulk} from './bulk.mjs';
 import localforage from 'localforage';
 import { exportAllLocalData, prepareDirectData, commitDirectData } from '../localDb';
@@ -55,7 +55,7 @@ export function request(to,password,connected=null,automatic=false,bulk=false,re
         const msg=packet(local,device(),connected||to||null,saved?.version===2?saved:{},null,identity().name);
         if(saved?.receipt) msg.receipt=saved.receipt;
         const blob=await (bulk?prepareBulk:seal)(msg,password);
-        await store.setItem('pending',{startedAt,count:msg.changes.length,id:msg.id,to:msg.to,hashes:msg.hashes,fields:local.fields});
+        await store.setItem('pending',{startedAt,outgoing:breakdown(msg.changes),count:msg.changes.length,id:msg.id,to:msg.to,hashes:msg.hashes,fields:local.fields});
         return blob;
     });
 }
@@ -117,7 +117,8 @@ export function applyPreview({msg,data,local,plan,password,pending,bulk,report,v
         if (msg.replyTo) {
             // The reply describes the peer, even if local edits occurred during transit.
             if(!plan.legacy) await confirmed(msg.from,msg.name,msg.hashes,{...pending.fields,...plan.peerFields},msg.replyTo,
-                exchangeSummary(pending.count??null,msg.changes.length,viaQR,pending.startedAt));
+                {...exchangeSummary(pending.count??null,msg.changes.length,viaQR,pending.startedAt),
+                    outgoing:pending.outgoing,incoming:breakdown(msg.changes)});
             else await store.setItem('peer:'+msg.from,msg.hashes);
             await store.removeItem('pending');
         } else {
@@ -128,7 +129,8 @@ export function applyPreview({msg,data,local,plan,password,pending,bulk,report,v
                 await store.removeItem('sent:'+msg.from);
             }
             const info=await store.getItem('info:'+msg.from);
-            const summary=exchangeSummary(response.changes.length,msg.changes.length,viaQR);
+            const summary={...exchangeSummary(response.changes.length,msg.changes.length,viaQR),
+                outgoing:breakdown(response.changes),incoming:breakdown(msg.changes)};
             await store.setItem('info:'+msg.from,{...info,name:cleanName(msg.name),
                 unconfirmed:{time:Date.now(),...summary}});
             // QR receipt is explicit. A file export alone is not a receipt.
