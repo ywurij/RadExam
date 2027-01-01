@@ -1,9 +1,8 @@
 "use client";
 
-import { useRouter } from 'next/navigation';
+import HomeLink from '@/components/HomeLink';
 
 export default function UsagePage() {
-    const router = useRouter();
 
     return (
         <div style={{
@@ -16,6 +15,7 @@ export default function UsagePage() {
             minHeight: '100vh',
             lineHeight: 1.7
         }}>
+            <HomeLink />
             {/* Header */}
             <div style={{
                 display: 'flex',
@@ -33,30 +33,7 @@ export default function UsagePage() {
                         PDFから試験問題を取り込み、演習を行うための手順を解説します。
                     </p>
                 </div>
-                <button
-                    onClick={() => router.push('/')}
-                    style={{
-                        padding: '0.6rem 1.2rem',
-                        background: 'var(--surface-raised)',
-                        border: '1px solid var(--border-color)',
-                        borderRadius: '0.5rem',
-                        cursor: 'pointer',
-                        fontWeight: '600',
-                        color: 'var(--text-secondary)',
-                        boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-                        transition: 'all 0.2s'
-                    }}
-                    onMouseEnter={(e) => {
-                        e.currentTarget.style.borderColor = '#a0aec0';
-                        e.currentTarget.style.background = '#f7fafc';
-                    }}
-                    onMouseLeave={(e) => {
-                        e.currentTarget.style.borderColor = 'var(--border-color)';
-                        e.currentTarget.style.background = '#fff';
-                    }}
-                >
-                    ← アプリに戻る
-                </button>
+
             </div>
 
             {/* Note about copyright/local concept */}
@@ -307,31 +284,7 @@ export default function UsagePage() {
 
             {/* Back Button */}
             <div style={{ textAlign: 'center' }}>
-                <button
-                    onClick={() => router.push('/')}
-                    style={{
-                        padding: '0.8rem 2rem',
-                        background: 'var(--accent)',
-                        color: 'white',
-                        border: 'none',
-                        borderRadius: '0.5rem',
-                        fontWeight: 'bold',
-                        fontSize: '1rem',
-                        cursor: 'pointer',
-                        boxShadow: '0 4px 6px rgba(49, 130, 206, 0.3)',
-                        transition: 'all 0.2s'
-                    }}
-                    onMouseEnter={(e) => {
-                        e.currentTarget.style.background = '#2b6cb0';
-                        e.currentTarget.style.boxShadow = '0 4px 12px rgba(49, 130, 206, 0.4)';
-                    }}
-                    onMouseLeave={(e) => {
-                        e.currentTarget.style.background = '#3182ce';
-                        e.currentTarget.style.boxShadow = '0 4px 6px rgba(49, 130, 206, 0.3)';
-                    }}
-                >
-                    さっそくはじめる (ホームへ)
-                </button>
+                <HomeLink />
             </div>
         </div>
     );

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from 'react';
-import { useRouter } from 'next/navigation';
+import HomeLink from '@/components/HomeLink';
 import { QRCodeSVG } from 'qrcode.react';
 import { mobileSite } from '@/lib/mobileSite.mjs';
 import PdfClipper from '@/components/PdfClipper';
@@ -2888,7 +2888,6 @@ const extractLegendForImage = (rect, textItems, limits = {}, allPageTextItems = 
 };
 
 export default function AdminPage() {
-    const router = useRouter();
 
     // --- PDF Parser State Vars ---
     const [localExams, setLocalExams] = useState([]);
@@ -5219,6 +5218,7 @@ export default function AdminPage() {
             backgroundColor: 'var(--surface-soft)',
             minHeight: '100vh'
         }}>
+            <HomeLink />
             {/* Header */}
             <div style={{
                 display: 'flex',
@@ -5236,18 +5236,7 @@ export default function AdminPage() {
                         PDFから抽出した試験問題の追加、管理、バックアップをアプリ上で行います。
                     </p>
                 </div>
-                <button
-                    onClick={() => router.push('/')}
-                    style={{
-                        padding: '0.5rem 1rem',
-                        background: 'var(--surface-raised)',
-                        border: '1px solid var(--border-color)',
-                        borderRadius: '0.375rem',
-                        cursor: 'pointer'
-                    }}
-                >
-                    戻る
-                </button>
+
             </div>
 
             <ThemeController />

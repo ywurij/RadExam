@@ -1,6 +1,7 @@
 "use client";
 import DirectSync from '@/components/DirectSync';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import HomeLink from '@/components/HomeLink';
 import { useRouter } from 'next/navigation';
 import { isMobileTarget } from '@/lib/appTarget';
 import { createBackupArchiveBlob } from '@/lib/backupArchive.mjs';
@@ -636,8 +637,8 @@ export default function CloudSyncPage({ embedded = false }) {
 
     return (
         <Root className={`${styles.container} ${embedded ? styles.embedded : ''}`}>
+            {!embedded && <HomeLink />}
             {!embedded && <header className={styles.header}>
-                <button type="button" onClick={() => router.push('/')} className={styles.backButton}>← 戻る</button>
                 <div>
                     <span className={styles.eyebrow}>CLOUD SYNC</span>
                     <h1>端末間の同期</h1>

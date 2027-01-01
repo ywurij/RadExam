@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import HomeLink from '@/components/HomeLink';
 import {
     clearAllLocalAppData,
     getAllLocalExams,
@@ -33,7 +33,6 @@ const getBackupSummary = (backup) => {
 };
 
 export default function DataTransferPage() {
-    const router = useRouter();
     const inputRef = useRef(null);
     const [exams, setExams] = useState([]);
     const [busy, setBusy] = useState(false);
@@ -147,8 +146,8 @@ export default function DataTransferPage() {
 
     return (
         <main className={styles.container}>
+            <HomeLink />
             <header className={styles.header}>
-                <button type="button" onClick={() => router.push('/')} className={styles.backButton}>← 戻る</button>
                 <div>
                     <span className={styles.eyebrow}>DATA MANAGEMENT</span>
                     <h1>データ管理</h1>

@@ -1,11 +1,11 @@
-import Link from 'next/link';
+import HomeLink from '@/components/HomeLink';
 import styles from './LegalPage.module.scss';
 
 export default function LegalPage({ eyebrow, title, lead, children }) {
     return (
         <main className={styles.page}>
+            <HomeLink />
             <header className={styles.header}>
-                <Link href="/" className={styles.backLink}>← ホームへ戻る</Link>
                 <span className={styles.eyebrow}>{eyebrow}</span>
                 <h1>{title}</h1>
                 <p>{lead}</p>

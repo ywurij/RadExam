@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from 'react';
+import HomeLink from '@/components/HomeLink';
 import { useRouter } from 'next/navigation';
 import { getExamName, getGlobalQuestionId, searchQuestions } from '@/lib/data';
 import styles from './search.module.scss';
@@ -122,8 +123,8 @@ export default function SearchPage() {
 
     return (
         <div className={styles.container}>
+            <HomeLink />
             <header className={styles.header}>
-                <button onClick={() => router.push('/')} className={styles.backBtn}>← 戻る</button>
                 <h1 className={styles.title}>問題検索</h1>
             </header>
 

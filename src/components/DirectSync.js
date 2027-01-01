@@ -14,7 +14,7 @@ import {retryCache} from '@/lib/direct/bulk.mjs';
 import {connection} from '@/lib/direct/rtc.mjs';
 import styles from './DirectSync.module.scss';
 
-function InventoryCheck({disabled,records=false}){
+function InventoryCheck({disabled,records=false,onChecking}){
     const [result,setResult]=useState(null);
     const [message,setMessage]=useState('');
     const [checking,setChecking]=useState(false);
@@ -23,6 +23,7 @@ function InventoryCheck({disabled,records=false}){
     async function check(verify){
         const controller=new AbortController();
         active.current=controller;
+        onChecking(true);
         setChecking(true);
         setResult(null);
         setMessage('この端末の保存状況を確認中…');
@@ -48,6 +49,7 @@ function InventoryCheck({disabled,records=false}){
             active.current=null;
             if(controller.signal.aborted) setMessage('確認を中止しました。');
             setChecking(false);
+            onChecking(false);
         }
     }
     return <details className={styles.history}>
@@ -77,6 +79,14 @@ function InventoryCheck({disabled,records=false}){
             </section>;
         })}
     </details>;
+}
+
+function InventoryChecks({disabled}){
+    const [checking,setChecking]=useState(false);
+    return <>
+        <InventoryCheck records disabled={disabled||checking} onChecking={setChecking}/>
+        <InventoryCheck disabled={disabled||checking} onChecking={setChecking}/>
+    </>;
 }
 
 function endpoint(peer){
@@ -450,8 +460,7 @@ export default function DirectSync(){
             <small>名前は接続相手に表示されます。同名の場合はIDも確認してください。</small>
         </details>}
         {!busy && !ready && !code && !entry && <>
-            <InventoryCheck records disabled={!!(waiting||incoming||output)}/>
-            <InventoryCheck disabled={!!(waiting||incoming||output)}/>
+            <InventoryChecks disabled={!!(waiting||incoming||output)}/>
         </>}
         <details><summary>転送上限とバックアップ</summary><small>新版同士のQR同期は片道1 GiBまで（画像1枚32 MiB、画像・PDFを除く情報64 MiB）。旧版との同期・ファイルは256 MiB、モバイル共有は変換前32 MiBまで。</small>
         </details>

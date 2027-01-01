@@ -1,3 +1,4 @@
+import {sha256} from '@noble/hashes/sha2.js';
 import {fieldsOf,stable,digest} from './fields.mjs';
 import {collectReferencedImageKeys} from '../backupData.mjs';
 import {dataUrlToBlob} from '../dataUrl.mjs';
@@ -5,6 +6,26 @@ import {appendixRefs,blockHash,pdfBlock} from './pdfs.mjs';
 
 const shortCode=hash=>Array.from(atob(hash).slice(0,8),c=>c.charCodeAt(0).toString(16).padStart(2,'0'))
                 .join('').toUpperCase().match(/.{4}/g).join('-');
+
+// Preserve Phase 6-6's 4 MiB digest boundaries while reading at most 256 KiB
+// per slice. Yield between batches so mobile browsers can repaint and cancel.
+const sliceBytes=256*1024;
+async function verifyBlocks(blob,signal){
+    const blocks=[];
+    for(let start=0;start<blob.size;start+=pdfBlock){
+        const hash=sha256.create();
+        const end=Math.min(blob.size,start+pdfBlock);
+        try{
+            for(let pos=start;pos<end;pos+=sliceBytes){
+                signal?.throwIfAborted();
+                const bytes=await blob.slice(pos,Math.min(end,pos+sliceBytes)).arrayBuffer();
+                hash.update(new Uint8Array(bytes));
+            }
+            blocks.push(btoa(String.fromCharCode(...hash.digest())));
+        }finally{hash.destroy();}
+    }
+    return blocks;
+}
 
 async function probe(read,key,pdf,verify,signal){
     try{
@@ -15,12 +36,7 @@ async function probe(read,key,pdf,verify,signal){
         if(!(blob instanceof Blob)||!blob.size) return {reason:'空または形式不明'};
         if(pdf && !(await blob.slice(0,1024).text()).includes('%PDF-')) return {reason:'PDF形式を確認できません'};
         if(!verify) return {bytes:blob.size};
-        const blocks=[];
-        for(let offset=0;offset<blob.size;offset+=pdfBlock){
-            signal?.throwIfAborted();
-            blocks.push(await blockHash(blob.slice(offset,offset+pdfBlock)));
-        }
-        return {bytes:blob.size,blocks};
+        return {bytes:blob.size,blocks:await verifyBlocks(blob,signal)};
     }catch{
         signal?.throwIfAborted();
         return {reason:'読み取りエラー'};
@@ -44,7 +60,7 @@ export async function inventory(exams,readImage,readPdf,{verify=false,signal,pro
     }
     async function inspect(refs,read,pdf){
         const entries=[...refs],issues=[],rows=[];
-        const width=verify?2:4;
+        const width=verify?1:4;
         let bytes=0;
         for(let i=0;i<entries.length;i+=width){
             signal?.throwIfAborted();
@@ -57,7 +73,11 @@ export async function inventory(exams,readImage,readPdf,{verify=false,signal,pro
                     if(verify) rows.push([batch[j][0],result.bytes,result.blocks]);
                 }
             });
-            progress?.(pdf?'巻末図PDF':'問題画像',i+batch.length,entries.length);
+            const done=i+batch.length;
+            if(done===entries.length || i===0 || done%16===0){
+                progress?.(pdf?'巻末図PDF':'問題画像',done,entries.length);
+                if(verify) await new Promise(resolve=>setTimeout(resolve,0));
+            }
         }
         const summary={total:entries.length,bytes,issues};
         if(verify && rows.length && !issues.length){

@@ -86,3 +86,29 @@ test('record codes are independent of load order across batches and empty catego
     questions[0].question='変更';
     assert.notEqual((await check()).question.code,first.question.code);
 });
+
+test('mobile verification reads one file at a time in bounded slices and preserves Phase 6-6 codes',async()=>{
+    const {blockHash,pdfBlock}=await import('../src/lib/direct/pdfs.mjs');
+    const source=new Blob([new Uint8Array(pdfBlock+12345)]);
+    const blocks=await Promise.all([source.slice(0,pdfBlock),source.slice(pdfBlock)].map(blockHash));
+    const hash=await blockHash(new Blob([JSON.stringify([1,false,[['a',source.size,blocks],['b',source.size,blocks]]])]));
+    const expected=Buffer.from(hash,'base64').subarray(0,8).toString('hex').toUpperCase().match(/.{4}/g).join('-');
+    let max=0,active=0,peak=0;
+    class Measured extends Blob{
+        slice(...args){
+            const piece=super.slice(...args);
+            max=Math.max(max,piece.size);
+            return piece;
+        }
+    }
+    const files={r:{questions:[{images:[{storageKey:'a'},{storageKey:'b'}]}]}};
+    const result=await inventory(files,async()=>{
+        peak=Math.max(++active,peak);
+        await Promise.resolve();
+        active--;
+        return new Measured([source]);
+    },()=>null,{verify:true});
+    assert.equal(peak,1);
+    assert.ok(max>0 && max<=256*1024);
+    assert.equal(result.images.code,expected);
+});

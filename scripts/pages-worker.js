@@ -16,7 +16,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('message', event => {
     if (event.data === 'release') event.ports[0]?.postMessage({
-        build:VERSION.slice(0,12), notes:'直接同期で試験情報・問題・演習状況・中断履歴の照合コードを比較できます。'
+        build:VERSION.slice(0,12), notes:'画像・PDF照合時のメモリ使用量を抑え、ホームへの戻り方と試験一覧の表示を改善しました。'
     });
     if (event.data === 'activate') event.waitUntil(self.skipWaiting());
 });

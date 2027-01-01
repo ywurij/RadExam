@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from 'next/navigation';
+import HomeLink from '@/components/HomeLink';
 
 const sectionStyle = {
     padding: '1.2rem',
@@ -10,12 +10,11 @@ const sectionStyle = {
 };
 
 export default function UsagePage() {
-    const router = useRouter();
 
     return (
         <main style={{ width: 'min(100%, 760px)', minHeight: '100dvh', margin: '0 auto', padding: 'max(1.25rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(2rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left))', color: 'var(--text-primary)', background: 'var(--surface)' }}>
-            <button type="button" onClick={() => router.push('/')} style={{ minHeight: 44, padding: '0 0.9rem', border: '1px solid var(--border-color)', borderRadius: '0.7rem', background: 'var(--surface-raised)', color: 'var(--text-primary)', fontWeight: 700 }}>← 戻る</button>
-            <header style={{ margin: '1.3rem 0 1.5rem' }}>
+            <HomeLink />
+            <header style={{ margin: '0 0 1.5rem' }}>
                 <p style={{ margin: 0, color: 'var(--accent)', fontSize: '0.75rem', fontWeight: 800, letterSpacing: '0.12em' }}>RADEXAM MOBILE</p>
                 <h1 style={{ margin: '0.25rem 0 0.45rem', fontSize: 'clamp(1.8rem, 7vw, 2.6rem)' }}>モバイル版の使い方</h1>
                 <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.7 }}>iPhone・iPad・Androidで、Mac/PC版の試験データを使って演習するためのアプリです。</p>
