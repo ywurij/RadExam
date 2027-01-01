@@ -9,6 +9,7 @@ import {QRCodeSVG} from 'qrcode.react';
 import {isMobileTarget} from '@/lib/appTarget';
 import {canApply} from "@/lib/direct/trust.mjs";
 import {signingKeys,trusted,allowAuto,request,preview,applyPreview,peers,identity,rename,cleanName,confirmTransfer} from '@/lib/direct/service';
+import {fileRecovery,syncStep} from '@/lib/direct/guidance.mjs';
 import {describeCounts} from '@/lib/direct/history.mjs';
 import {retryCache} from '@/lib/direct/bulk.mjs';
 import {connection} from '@/lib/direct/rtc.mjs';
@@ -180,6 +181,7 @@ export default function DirectSync(){
     const [entry,setEntry]=useState(null);
     const [choices,setChoices]=useState({});
     const [incoming,setIncoming]=useState(null);
+    const [recovery,setRecovery]=useState(null);
     const [waiting,setWaiting]=useState(false);
     const [sent,setSent]=useState(false);
     useEffect(()=>{
@@ -230,6 +232,7 @@ export default function DirectSync(){
         return ()=>{delete document.documentElement.dataset.directSync;};
     },[busy,ready,code,waiting,entry,output,incoming]);
     function reset(keepImages=false){
+        setRecovery(null);
         if(keepImages!==true) cache.clear();
         setWaiting(false);setIncoming(null);verified.current=null;setAuto(false);setCompleted(false);
         link.current?.close();link.current=null;setPeer(null);receipt.current=null;
@@ -238,6 +241,7 @@ export default function DirectSync(){
     }
     async function run(fn){
         setBusy(true);
+        setRecovery(null);
         setNotice('処理中…');
         try{await fn();}catch(e){setNotice(e.message);}
         finally{setBusy(false);}
@@ -253,10 +257,22 @@ export default function DirectSync(){
         await deliver(reply,true);
     }
     async function receive(blob,key,connected,kind){
-        setWaiting(false);
+        setWaiting(false);setCompleted(false);
         setBusy(true);setNotice('受信内容を確認中…');
         try{
-            const next=await preview(blob,key,connected,setNotice);
+            let next;
+            try{
+                next=await preview(blob,key,connected,setNotice);
+            }catch(error){
+                if(!connected){
+                    const help=fileRecovery(error.message);
+                    if(help){
+                        setRecovery({...help,file:help.retry?blob:null,kind});
+                        if(help.retry) throw Error('同期パスワードが異なるか、ファイルが破損しています。');
+                    }
+                }
+                throw error;
+            }
             if(connected){
                 if(connected!==verified.current?.id || !!next.msg.replyTo===isMobileTarget) throw Error('同期相手または送信方向が一致しません。');
                 if(canApply(next,verified.current.automatic,isMobileTarget)){
@@ -269,7 +285,7 @@ export default function DirectSync(){
                 }
             }
             if(kind && Boolean(next.msg.replyTo)!==(kind==='reply')) throw Error('依頼・返信の種類が違います。');
-            setIncoming(null);
+            setCompleted(false);setIncoming(null);
             setEntry(next);setChoices({});setOutput(null);setNotice('内容を確認して反映してください。');
         }finally{setBusy(false);}
     }
@@ -338,9 +354,11 @@ export default function DirectSync(){
         }else if(blob){
             setOutput(new File([blob],'RadExam-'+(reply?'reply':'request')+'-'+Date.now()+'.radexamsync',{type:'application/octet-stream'}));
             setNotice(reply?'反映済みです。返信ファイルを相手に渡してください。':'依頼を相手に渡し、返信を下から読み込んでください。');
-        }else setNotice('同期が完了しました。');
+        }else {setCompleted(true);setNotice('同期が完了しました。');}
     }
     const fileMode=mode==='file';
+    const [step,guide]=syncStep({file:fileMode,mobile:isMobileTarget,review:entry,complete:completed,
+        waiting,output,incoming,code,ready,automatic:auto,sent});
     const candidates=known.filter(p=>p.paired && (fileMode||p.id===peer?.id))
         .map(p=>!fileMode && peer?.name?{...p,name:peer.name}:p);
     const displayPeer=p=>endpoint({...p,alias:known.find(k=>k.id===p.id)?.alias});
@@ -380,22 +398,39 @@ export default function DirectSync(){
                 {p.automatic && <button type="button" disabled={busy||ready||!!code||!!entry} onClick={()=>run(()=>permission(p.id,null))}>自動同期を解除</button>}
             </section>)}
         </details>}
-        <p className={styles.guide}>{fileMode?'AirDropやQuick Shareで暗号化したファイルを往復します。':isMobileTarget?
-            '同じWi-FiでPCのQRコードを読み取ります。':'同じWi-Fiに接続したスマートフォンやタブレットでQRコードを読み取ります。'}</p>
         <div>{[['qr','同じLANでQR接続'],['file','ファイル共有']].map(([id,name])=>
             <button key={id} type="button" disabled={busy||id===mode} aria-pressed={mode===id}
                 onClick={()=>{reset();setMode(id);}}>{name}</button>)}</div>
+        <div className={styles.step}><strong>{step}</strong><div>{guide}</div></div>
+        {!entry && !ready && !completed && <details className={styles.help}>
+            <summary>{fileMode?'ファイルを開けないとき':'QRで接続できないとき'}</summary>
+            {fileMode?<ol>
+                <li>依頼元では相手から届いた返信を選びます。新しい依頼を作る前に、前の返信を確認してください。</li>
+                <li>共有できない場合は「保存する」で保存し、端末のファイルアプリから共有します。</li>
+                <li>パスワードが分からない場合は両端末で新しいものを決め、依頼からやり直します。</li>
+            </ol>:<ol>
+                <li>同じWi-Fiに接続し、端末同士の通信が許可されているか確認してください。</li>
+                <li>別タブにエラーが出たら閉じてアプリに戻り、PCで新しいQRを表示して読み取り直します。VPNやファイアウォールの接続設定も確認してください。</li>
+                <li>接続できない場合は「ファイル共有」で同期できます。</li>
+            </ol>}
+        </details>}
         <fieldset disabled={busy}>
         {!entry && (fileMode ? <>
-            <p>両端末で同じパスワードを入力します。送信元だけで依頼を作成し、受信側で反映後に返信を送り返してください。新しい依頼を作ると前の返信は無効になります。</p>
+            <p>依頼は片方の端末だけで作成してください。新しい依頼を作ると前の返信は無効になります。</p>
             <label>同期パスワード（12文字以上）
                 <input type="password" disabled={!!waiting} autoComplete="off" value={password} onChange={e=>setPassword(e.target.value)}/>
             </label>
-            {incoming && <button type="button" disabled={password.length<12}
+            {incoming && !recovery?.retry && <button type="button" disabled={password.length<12}
                 onClick={()=>run(()=>receive(incoming,password))}>受信内容を確認　{incoming.name}</button>}
+            {recovery && <div role="alert" className={styles.recovery}>
+                <strong>{notice}</strong>
+                <div>{recovery.text}</div>
+                {recovery.retry && <button type="button" disabled={password.length<12}
+                    onClick={()=>run(()=>receive(recovery.file,password,null,recovery.kind))}>同じファイルで再試行</button>}
+            </div>}
             {destination}
             <button type="button" disabled={!!waiting||!!incoming||password.length<12} onClick={()=>run(async()=>{
-                setOutput(null);await deliver(await request(target,password),false);
+                setCompleted(false);setOutput(null);await deliver(await request(target,password),false);
             })}>依頼ファイルを作成</button>
             {output && <Download key={output.name} file={output} report={setNotice}/>}
             {!isMobileTarget && typeof window!=='undefined' && window.radexamDirect?.inbox && <div>
@@ -423,7 +458,7 @@ export default function DirectSync(){
                 <label><input type="checkbox" checked={manual} onChange={e=>setManual(e.target.checked)}/>登録済みでも今回は手動で確認する</label>
             </details>}
             {!ready && !code && (isMobileTarget ? <DirectScanner onCode={value=>run(()=>connect(value))}/> : <>
-                <p>信頼できるLANでデスクトップアプリを開き、モバイル版の直接同期から読み取ってください。</p>
+                <p>複数のIPがある場合は、スマホと同じネットワークのIPを選びます。</p>
                 {addresses.length>0 ? <><select aria-label="PCのIP" value={ip} onChange={e=>setIp(e.target.value)}>
                     {addresses.map(value=><option key={value}>{value}</option>)}
                 </select>
@@ -432,7 +467,10 @@ export default function DirectSync(){
             </>)}
             {code && (isMobileTarget?<a href={code} target="_blank" rel="noopener noreferrer">接続する（{new URL(code).hostname}）</a>:
                 <QRCodeSVG value={code} size={440} marginSize={5} level="Q"/>)}
-             {ready && peer && <p>接続先　{displayPeer(peer)}</p>}
+            {code && !ready && <button type="button" onClick={()=>isMobileTarget?reset(true):run(()=>connect())}>
+                {isMobileTarget?'QRを読み取り直す':'新しいQRを表示'}
+            </button>}
+            {ready && peer && <p>接続先　{displayPeer(peer)}</p>}
             {completed && !peer?.key && <p>自動同期を利用するには、両端末の更新と端末内の保存設定を確認してください。</p>}
             {completed && peer?.key && !known.find(p=>p.id===peer.id)?.automatic && <div>
                 <p>自分の端末であることを確認してください。両端末で許可すると、競合のない差分は次回から自動で反映されます。</p>
@@ -446,7 +484,7 @@ export default function DirectSync(){
         </>)}
         </fieldset>
         {/^画像・PDF(送信|受信)中/.test(notice) && <progress aria-label="画像・PDF転送" max="100" value={Number(notice.match(/(\d+)%/)?.[1]||0)} style={{width:'100%'}}/>}
-        <p role="status">{notice}</p>
+        {!recovery && <p role="status">{notice}</p>}
         {entry && <DirectReview key={entry.msg.id+'-'+(entry.revision||0)} entry={entry} choices={choices} setChoices={setChoices}
             localName={endpoint(self||identity())} remoteName={displayPeer({id:entry.msg.from,name:cleanName(entry.msg.name)})}
             busy={busy} onApply={()=>run(()=>commit(entry,choices))}/>}

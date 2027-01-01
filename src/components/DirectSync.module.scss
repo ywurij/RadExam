@@ -58,4 +58,18 @@
     .breakdown summary {padding:.35rem 0}
     .pending {padding:.45rem;background:var(--warning-soft);color:var(--warning-text);border-radius:.5rem}
 }
-.guide {color:var(--text-secondary)}
+
+
+.step, .recovery {
+    padding:.8rem 1rem;
+    margin:.7rem 0;
+    background:var(--surface-soft);
+    border-inline-start:4px solid var(--accent);
+    border-radius:.5rem;
+    font-size:.92rem;
+    strong {display:block; margin-bottom:.2rem;}
+}
+.recovery {background:var(--warning-soft);color:var(--warning-text);}
+.help {font-size:.9rem; margin:.4rem 0;}
+.help ol {padding-inline-start:1.4rem;}
+.help li {margin-bottom:.4rem;}

@@ -16,7 +16,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('message', event => {
     if (event.data === 'release') event.ports[0]?.postMessage({
-        build:VERSION.slice(0,12), notes:'ホームで最後に直接同期した端末と日時、返信の確認状況を確認できます。'
+        build:VERSION.slice(0,12), notes:'直接同期の手順を表示し、QRの再表示とファイルの再試行に対応しました。'
     });
     if (event.data === 'activate') event.waitUntil(self.skipWaiting());
 });

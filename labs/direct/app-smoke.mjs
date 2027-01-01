@@ -182,7 +182,19 @@ try{
         await from.getByText('保存する',{exact:true}).first().click();
         const downloaded=await event;
         const file={name:downloaded.suggestedFilename(),mimeType:'application/octet-stream',buffer:readFileSync(await downloaded.path())};
-        await to.locator('label').filter({hasText:'依頼・返信ファイル'}).locator('input').setInputFiles(file);
+        const select=p=>p.locator('label').filter({hasText:'依頼・返信ファイル'}).locator('input');
+        if(process.argv.includes('--recovery') && from===a){
+            await select(a).setInputFiles(file);
+            await a.getByText(/この端末で作った依頼です/).waitFor();
+            await a.getByText(/依頼（request）/).waitFor();
+            const password=b.locator('input[type=password]').first();
+            await password.fill('wrong-password-123');
+            await select(b).setInputFiles(file);
+            await b.getByText('同じファイルで再試行',{exact:true}).waitFor();
+            await password.fill('only-for-this-test');
+            await b.getByText('同じファイルで再試行',{exact:true}).click();
+            console.log('PASS own-file warning and password retry');
+        }else await select(to).setInputFiles(file);
         await to.getByText(button,{exact:true}).click();
     }
     try{
@@ -206,6 +218,14 @@ try{
             console.log('PASS missing PDF identified before QR');
         }
         await a.getByText('QRコードを表示',{exact:true}).click();
+        if(process.argv.includes('--recovery')){
+            const first=await a.locator('svg:has(path)').filter({visible:true}).first().screenshot();
+            await b.locator('input[capture]').setInputFiles({name:'old.png',mimeType:'image/png',buffer:first});
+            await b.getByText('QRを読み取り直す',{exact:true}).click();
+            await a.getByText('新しいQRを表示',{exact:true}).click();
+            await b.getByText('カメラで読み取る',{exact:true}).waitFor();
+            console.log('PASS QR restart before connection');
+        }
         const image=await a.locator('svg:has(path)').filter({visible:true}).first().screenshot();
         if(process.argv.includes('--camera')){
             await b.evaluate(async bytes=>{
