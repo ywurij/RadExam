@@ -8,6 +8,7 @@ import {
     initializeLocalExams,
     LOCAL_EXAMS_CHANGED_EVENT,
 } from '@/lib/data';
+import HomeSyncStatus from './HomeSyncStatus';
 import styles from './ExamSelector.module.scss';
 import { useRouter } from 'next/navigation';
 import { limitResumableSessions } from '@/lib/sessionHistory';
@@ -334,6 +335,7 @@ export default function ExamSelector() {
                     </button>}
             </div>
 
+            <HomeSyncStatus />
             <div className={styles.section}>
                 <h2 className={styles.label}>試験を選択</h2>
                 <p className={styles.orderHint}>カードを長押ししてドラッグすると表示順を変更できます。</p>

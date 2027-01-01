@@ -44,3 +44,15 @@ export function describeCounts(counts){
     }
     return parts.join('、');
 }
+
+// A prepared reply is not confirmation. Older peers may lack per-transfer counts.
+export function homeHistory(peers){
+    const devices=peers.filter(p=>p.time||p.unconfirmed?.time)
+        .sort((a,b)=>(b.time||0)-(a.time||0))
+        .map(p=>({
+            id:p.id,name:p.alias||p.name||'未命名',time:p.time||null,
+            last:p.time && p.history?.[0]?.time===p.time?p.history[0]:null,
+            pending:p.unconfirmed||null,
+        }));
+    return {devices,latest:devices.find(p=>p.time),pending:devices.filter(p=>p.pending).length};
+}

@@ -1,13 +1,13 @@
 import {createScanCache} from './fields.mjs';
 import {breakdown,exchangeSummary,confirmedInfo} from './history.mjs';
 import {prepareBulk} from './bulk.mjs';
-import localforage from 'localforage';
+import {store} from './peers';
 import { exportAllLocalData, prepareDirectData, commitDirectData } from '../localDb';
 import { refreshLocalExamData } from '../data';
 import { snapshot, packet, inspect, merge, seal, openPacket, legacyReply } from './protocol.mjs';
 import { isMobileTarget } from '../appTarget';
 
-const store=localforage.createInstance({name:'RadExamDirect',storeName:'peers'});
+export {peers} from './peers';
 // File exchange uses data URLs. Keep its temporary index separate from QR Blob scans.
 const qrOptions={startScan:createScanCache(store)};
 const read=(directBlobs,directPdfs)=>exportAllLocalData({includePdfs:false,directBlobs,directPdfs});
@@ -31,15 +31,6 @@ export async function rename(id,value){
     const name=cleanName(value);
     if(id===device()) localStorage.setItem('radexam.direct.name',name);
     else await store.setItem('alias:'+id,name);
-}
-export async function peers(){
-    const keys=await store.keys();
-    const ids=new Set(keys.filter(k=>/^(peer|info):/.test(k)).map(k=>k.split(':')[1]));
-    const records=await Promise.all([...ids].map(async id=>{
-        const info=await store.getItem('info:'+id);
-        return {id,...info,automatic:keys.includes('trusted:'+id),alias:await store.getItem('alias:'+id),paired:keys.includes('peer:'+id)};
-    }));
-    return records.sort((a,b)=>(b.time||0)-(a.time||0));
 }
 const lock=fn=>navigator.locks ? navigator.locks.request('radexam-direct',fn) : fn();
 

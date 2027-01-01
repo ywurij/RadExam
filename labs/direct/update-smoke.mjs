@@ -74,6 +74,26 @@ try{
         const home=page.getByRole('link',{name:'ホームへ戻る'}).first();
         await home.click();
         await page.locator('[data-exam-id]').first().waitFor();
+        const status=page.locator('summary').filter({hasText:'最終直接同期'});
+        assert.equal(await status.count(),0);
+        await page.evaluate(async()=>{
+            const open=indexedDB.open('RadExamDirect');
+            const db=await new Promise((resolve,reject)=>{open.onsuccess=()=>resolve(open.result);open.onerror=()=>reject(open.error);});
+            const tx=db.transaction('peers','readwrite');
+            const store=tx.objectStore('peers'),time=Date.now();
+            store.put({name:'Mac',time,history:[{time,via:'QR',sent:2,received:3,seconds:4.2}]},'info:11111111');
+            store.put('自宅PC','alias:11111111');
+            store.put({name:'iPad',unconfirmed:{time:time+10,via:'ファイル'}},'info:22222222');
+            await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});
+            db.close();
+        });
+        await page.reload();
+        await status.waitFor();
+        assert.match(await status.innerText(),/自宅PC.*反映未確認 1台/s);
+        await status.click();
+        await page.getByText(/送信 2件.*受信 3件.*4.2秒/).waitFor();
+        await page.getByText(/ファイルの返信作成済み・相手の反映未確認/).waitFor();
+        console.log('PASS offline home sync status, aliases and pending file receipt');
         for(const width of [390,640,641,700,744,779,780,1100,1200]){
             await page.setViewportSize({width,height:900});
             const columns=await page.locator('[data-exam-id]').first().evaluate(el=>getComputedStyle(el.parentNode).gridTemplateColumns.split(' ').length);

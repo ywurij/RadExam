@@ -16,7 +16,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('message', event => {
     if (event.data === 'release') event.ports[0]?.postMessage({
-        build:VERSION.slice(0,12), notes:'画像・PDF照合時のメモリ使用量を抑え、ホームへの戻り方と試験一覧の表示を改善しました。'
+        build:VERSION.slice(0,12), notes:'ホームで最後に直接同期した端末と日時、返信の確認状況を確認できます。'
     });
     if (event.data === 'activate') event.waitUntil(self.skipWaiting());
 });

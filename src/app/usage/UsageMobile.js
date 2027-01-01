@@ -27,7 +27,7 @@ export default function UsagePage() {
                 </section>
                 <section style={sectionStyle}>
                     <h2 style={{ margin: '0 0 0.55rem', fontSize: '1.15rem' }}>2. 次回からの同期を簡単にする</h2>
-                    <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.7 }}>同期完了後に自分の端末であることを確認し、両方で「自動同期を許可」を押します。以降はQR接続で差分を同期し、競合時は変更内容を確認できます。「最終同期」で履歴を確認したり、許可を解除したりできます。</p>
+                    <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.7 }}>同期完了後に自分の端末であることを確認し、両方で「自動同期を許可」を押します。以降はQR接続で差分を同期し、競合時は変更内容を確認できます。「最終同期」で履歴を確認したり、許可を解除したりできます。ホームの「最終直接同期」を開くと、端末ごとの最終確認日時と送受信件数が分かります。返信を作成した側では、相手の受領を確認するまで「反映未確認」と表示します。</p>
                 </section>
                 <section style={sectionStyle}>
                     <h2 style={{ margin: '0 0 0.55rem', fontSize: '1.15rem' }}>3. 演習・記録・編集</h2>

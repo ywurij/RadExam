@@ -640,9 +640,9 @@ export default function CloudSyncPage({ embedded = false }) {
             {!embedded && <HomeLink />}
             {!embedded && <header className={styles.header}>
                 <div>
-                    <span className={styles.eyebrow}>CLOUD SYNC</span>
+                    <span className={styles.eyebrow}>DEVICE SYNC</span>
                     <h1>端末間の同期</h1>
-                    <p>端末内のデータを本体として保ち、選択したクラウドのアプリ専用領域を介して差分を同期します。</p>
+                    <p>同じWi-FiではQR接続、別のネットワークではファイル共有が使えます。Google Drive・OneDriveの設定は下の「クラウド同期」にあります。</p>
                 </div>
             </header>}
 
