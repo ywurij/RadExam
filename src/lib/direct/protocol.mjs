@@ -1,4 +1,5 @@
-import {appendixRefs,pdfDataUrl} from './pdfs.mjs';
+import {fileLimit,binaryPayload,filePayload} from './filePayload.mjs';
+import {appendixRefs,mediaDataUrl} from './pdfs.mjs';
 import {dataUrlToBlob} from '../dataUrl.mjs';
 import {stable, digest, fingerprint, localScan, fieldPlan, resolveFields} from './fields.mjs';
 import { unpackFile } from './share.mjs';
@@ -76,24 +77,28 @@ export async function legacyReply(result,from,msg){
     return {...reply,format:'radexam-sync-1'};
 }
 
-export async function seal(message, password) {
-    // File exchange encodes only changed PDFs. QR manifests already contain descriptors.
+export async function seal(message, password,report) {
+    const binary=binaryPayload(message);
+    if(binary) return encryptBackupBlob(binary,password,(done,total)=>report?.('同期ファイルを作成中 '+Math.floor(done*100/total)+'%'));
     const changes=[];
     let estimated=0;
     for(const [key,value] of message.changes){
         estimated+=value instanceof Blob ? Math.ceil(value.size/3)*4 : typeof value==='string'?value.length:0;
         if(estimated>limit-65536) throw Error('ファイルの上限を超えます。QR同期を利用してください。');
-        changes.push([key,value instanceof Blob?await pdfDataUrl(value):value]);
+        changes.push([key,value instanceof Blob?await mediaDataUrl(value):value]);
     }
     const plain = new Blob([JSON.stringify({...message,changes})]);
     if (plain.size > limit-65536) throw Error('同期データが大きすぎます（上限256 MiB）。');
     return encryptBackupBlob(plain,password);
 }
 
-export async function openPacket(blob,password) {
-    if (blob.size>limit) invalid();
-    const plain = await decryptBackupBlob(await unpackFile(blob),password);
-    const message=JSON.parse(await plain.text(), (key,value)=>{
+export async function openPacket(blob,password,report) {
+    if (blob.size>fileLimit) throw Error('同期ファイルの上限は1 GiBです。');
+    const plain = await decryptBackupBlob(await unpackFile(blob),password,(done,total)=>{
+        if(total>2) report?.('同期ファイルを読み込み中 '+Math.floor(done*100/total)+'%');
+    });
+    const payload=await filePayload(plain,limit);
+    const message=JSON.parse(payload.json, (key,value)=>{
         if (key && !safe(key)) invalid();
         return value;
     });
@@ -105,6 +110,7 @@ export async function openPacket(blob,password) {
             pair[1]=dataUrlToBlob(pair[1]);
         }
     }
+    payload.restore?.(message.changes);
     return message;
 }
 

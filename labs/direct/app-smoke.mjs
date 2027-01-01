@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {signal,addresses} from '../../electron/direct/signal.mjs';
 import pack from '../../electron/direct/compact.cjs';
 const ip=addresses()[0];
+const largeFile=process.argv.includes('--large-file');
 const pdfFile=process.argv.includes('--pdf-file');
 const pdfUpgrade=process.argv.includes('--pdf-upgrade');
 let session;
@@ -14,7 +15,7 @@ try{
     for(const desktop of (process.argv.includes("--three")?[true,false,false]:[true,false])){
         const page=await browser.newPage({serviceWorkers:'block'});
         pages.push(page);
-        page.setDefaultTimeout(6000);
+        page.setDefaultTimeout(largeFile?180000:6000);
         page.on('pageerror',e=>console.error(e.message));
         const root=desktop?'.next/standalone':'out';
         await page.route('**/*',async route=>{
@@ -92,7 +93,7 @@ try{
         await tmp.setContent('<style>@page {size:200px 200px;margin:0}body{margin:0}div{height:200px;background:red;break-after:page}section{height:200px;background:blue}</style><div></div><section></section>');
         const bytes=await tmp.pdf({preferCSSPageSize:true,printBackground:true});
         await tmp.close();
-        await a.evaluate(async ({includeFile,bytes})=>{
+        await a.evaluate(async ({includeFile,bytes,largeFile})=>{
             const open=indexedDB.open('RadTestLocal');
             const db=await new Promise(resolve=>{open.onsuccess=()=>resolve(open.result);});
             const tx=db.transaction(['custom_exams','exam_pdfs'],'readwrite');
@@ -106,14 +107,15 @@ try{
                 exams.put(exam,'r');
             };
             if(includeFile){
-                const blob=new Blob([Uint8Array.from(bytes)],{type:'application/pdf'});
+                const extra=largeFile?Array(65).fill(new Blob([new Uint8Array(4*1024*1024)])):[];
+                const blob=new Blob([Uint8Array.from(bytes),...extra],{type:'application/pdf'});
                 for(const name of ['appendix.pdf','unrelated.pdf']){
                     tx.objectStore('exam_pdfs').put({examId:'r',year:2026,name,blob},'r::2026::'+name);
                 }
             }
             await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=reject;});
             db.close();
-        },{includeFile,bytes:Array.from(bytes)});
+        },{includeFile,largeFile,bytes:Array.from(bytes)});
     }
     if(pdfFile||pdfUpgrade) await seedAppendix(pdfFile);
     async function records(p){
@@ -159,6 +161,17 @@ try{
             return new Promise(resolve=>{query.onsuccess=()=>{db.close();resolve(query.result);};});
         });
         assert.deepEqual(keys,['r::2026::appendix.pdf']);
+        if(largeFile){
+            const size=await b.evaluate(async()=>{
+                const open=indexedDB.open('RadTestLocal');
+                const db=await new Promise(resolve=>{open.onsuccess=()=>resolve(open.result);});
+                const req=db.transaction('exam_pdfs').objectStore('exam_pdfs').get('r::2026::appendix.pdf');
+                return new Promise(resolve=>{req.onsuccess=()=>{db.close();resolve(req.result.blob.size);};});
+            });
+            assert.ok(size>260*1024*1024);
+            console.log('PASS 260 MiB file persisted and subsequent QR skipped unchanged PDF');
+            return;
+        }
         await b.goto('https://test.invalid/RadExam/quiz/?exam=r&year=all&count=1');
         await b.getByText('巻末図（別紙）',{exact:true}).waitFor();
         await b.waitForFunction(()=>Array.from(document.querySelectorAll('canvas')).some(canvas=>{
@@ -181,6 +194,15 @@ try{
         const event=from.waitForEvent('download');
         await from.getByText('保存する',{exact:true}).first().click();
         const downloaded=await event;
+        if(largeFile && from===a){
+            const path=await downloaded.path();
+            const size=statSync(path).size;
+            assert.ok(size>256*1024*1024 && size<262*1024*1024);
+            console.log('PASS binary download size',size);
+            await to.locator('label').filter({hasText:'依頼・返信ファイル'}).locator('input').setInputFiles(path);
+            await to.getByText(button,{exact:true}).click();
+            return;
+        }
         const file={name:downloaded.suggestedFilename(),mimeType:'application/octet-stream',buffer:readFileSync(await downloaded.path())};
         const select=p=>p.locator('label').filter({hasText:'依頼・返信ファイル'}).locator('input');
         if(process.argv.includes('--recovery') && from===a){
@@ -198,6 +220,18 @@ try{
         await to.getByText(button,{exact:true}).click();
     }
     try{
+        for(const p of [a,b]){
+            const input=p.locator('#direct-password');
+            await p.getByRole('button',{name:'表示',exact:true}).click();
+            assert.equal(await input.getAttribute('type'),'text');
+            assert.equal(await input.inputValue(),'only-for-this-test');
+            await p.getByRole('button',{name:'隠す',exact:true}).click();
+            assert.equal(await input.getAttribute('type'),'password');
+            await p.getByRole('button',{name:'表示',exact:true}).click();
+            await p.evaluate(()=>window.dispatchEvent(new Event('blur')));
+            await p.locator('#direct-password[type=password]').waitFor();
+        }
+        console.log('PASS password visibility and remasking');
         await a.getByText('依頼ファイルを作成',{exact:true}).click();
         await send(a,b,'反映して返信を作成');
         await send(b,a,'反映して完了');

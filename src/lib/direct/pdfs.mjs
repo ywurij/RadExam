@@ -38,8 +38,8 @@ export function pdfHashes(blob){
     return cache.get(blob);
 }
 
-export async function pdfDataUrl(blob){
-    const parts=['data:application/pdf;base64,'];
+export async function mediaDataUrl(blob){
+    const parts=['data:'+blob.type+';base64,'];
     for(let pos=0;pos<blob.size;pos+=24576*32){
         const bytes=new Uint8Array(await blob.slice(pos,pos+24576*32).arrayBuffer());
         for(let i=0;i<bytes.length;i+=24576) parts.push(btoa(String.fromCharCode(...bytes.subarray(i,i+24576))));

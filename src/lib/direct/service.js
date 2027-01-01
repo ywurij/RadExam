@@ -8,7 +8,7 @@ import { snapshot, packet, inspect, merge, seal, openPacket, legacyReply } from 
 import { isMobileTarget } from '../appTarget';
 
 export {peers} from './peers';
-// File exchange uses data URLs. Keep its temporary index separate from QR Blob scans.
+// Files and modern QR use Blob reads. Legacy QR and v1 replies still require data URLs.
 const qrOptions={startScan:createScanCache(store)};
 const read=(directBlobs,directPdfs)=>exportAllLocalData({includePdfs:false,directBlobs,directPdfs});
 export const device=()=>{
@@ -37,7 +37,7 @@ const lock=fn=>navigator.locks ? navigator.locks.request('radexam-direct',fn) : 
 export function request(to,password,connected=null,automatic=false,bulk=false,report,appendix=!connected){
     return lock(async()=>{
         const startedAt=Date.now();
-        const local=await snapshot(await read(bulk,appendix),report,bulk?qrOptions:undefined);
+        const local=await snapshot(await read(bulk||!connected,appendix),report,bulk?qrOptions:undefined);
         const saved=to ? await store.getItem('peer:'+to) : null;
         if(automatic && (saved?.version!==2 || !Object.keys(saved.hashes).length)){
             throw Error('同期履歴がありません。手動で全件を確認してください。');
@@ -45,7 +45,7 @@ export function request(to,password,connected=null,automatic=false,bulk=false,re
         if(connected && to && connected!==to) throw Error('接続先と送信先が異なります。');
         const msg=packet(local,device(),connected||to||null,saved?.version===2?saved:{},null,identity().name);
         if(saved?.receipt) msg.receipt=saved.receipt;
-        const blob=await (bulk?prepareBulk:seal)(msg,password);
+        const blob=bulk?await prepareBulk(msg,password):await seal(msg,password,report);
         await store.setItem('pending',{startedAt,outgoing:breakdown(msg.changes),count:msg.changes.length,id:msg.id,to:msg.to,hashes:msg.hashes,fields:local.fields});
         return blob;
     });
@@ -53,10 +53,10 @@ export function request(to,password,connected=null,automatic=false,bulk=false,re
 export async function preview(blob,password,connected=null,report){
     const viaQR=!!connected;
     const bulk=viaQR && !(blob instanceof Blob);
-    const msg=bulk?blob:await openPacket(blob,password);
+    const msg=bulk?blob:await openPacket(blob,password,report);
     if(connected && msg.from!==connected) throw Error('接続相手が一致しません。');
     if (await store.getItem('seen:'+msg.id)) throw Error('このデータは反映済みです。新しい依頼を作成してください。');
-    const data=await read(bulk,msg.appendix===1);
+    const data=await read(bulk||(!viaQR && msg.format==='radexam-sync-2'),msg.appendix===1);
     const local=await snapshot(data,report,bulk?qrOptions:undefined);
     const pending=msg.replyTo ? await store.getItem('pending') : null;
     const plan=await inspect(local,msg,device(),pending);
@@ -85,8 +85,8 @@ export function applyPreview({msg,data,local,plan,password,pending,bulk,report,v
         const result=plan.records.size ? await snapshot(after,undefined,bulk?qrOptions:undefined) : local;
         const response=msg.replyTo ? null : plan.legacy ? await legacyReply(result,device(),msg)
             : packet(result,device(),msg.from,msg.hashes,msg.id,identity().name);
-        const reply=response ? await (bulk?prepareBulk:seal)(response,password) : null;
-        const fresh=await read(bulk,msg.appendix===1);
+        const reply=response ? await (bulk?prepareBulk:seal)(response,password,report) : null;
+        const fresh=await read(bulk||(!viaQR && msg.format==='radexam-sync-2'),msg.appendix===1);
         const current=await snapshot(fresh,report,bulk?qrOptions:undefined);
         const differs=(a,b)=>Object.keys(a).length!==Object.keys(b).length ||
             Object.keys(a).some(key=>a[key]!==b[key]);

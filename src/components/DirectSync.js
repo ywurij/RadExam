@@ -108,6 +108,7 @@ function Download({file,report}){
     const [shared,setShared]=useState(null);
     const [hint,setHint]=useState('共有の準備中…');
     const native=Boolean(window.radexamDirect?.share);
+    const saveOnly=native && file.size>256*1024*1024;
     useEffect(()=>{
         if(native) return;
         let active=true;
@@ -133,6 +134,7 @@ function Download({file,report}){
         <p>{file.name}（{Math.ceil(file.size/1024)} KB）</p>
         {!native && shared && <p>共有用　{shared.name}（{Math.ceil(shared.size/1024)} KB）</p>}
         {!native && <p role="status">{hint}</p>}
+        {saveOnly?<p>256 MiBを超えるため「保存する」で保存し、FinderからAirDropで送信してください。受信側では「依頼・返信ファイルを読み込む」から選びます。</p>:
         <button type="button" disabled={!native && !shared} onClick={async()=>{
             const activated=navigator.userActivation?.isActive;
             try{
@@ -152,7 +154,7 @@ function Download({file,report}){
                     setHint('共有が拒否されました（NotAllowedError、'+gesture+'）。保存してファイルアプリから共有できます。');
                 }else setHint(message);
             }
-        }}>{window.radexamDirect?.share?'共有する（AirDropなど）':'共有する'}</button>
+        }}>{window.radexamDirect?.share?'共有する（AirDropなど）':'共有する'}</button>}
         <a download={file.name} ref={anchor}>保存する</a>
     </div>;
 }
@@ -175,6 +177,16 @@ export default function DirectSync(){
     const receipt=useRef(null);
     const [target,setTarget]=useState('');
     const [password,setPassword]=useState('');
+    const [reveal,setReveal]=useState(false);
+    useEffect(()=>{
+        const hide=()=>setReveal(false);
+        window.addEventListener('blur',hide);
+        document.addEventListener('visibilitychange',hide);
+        return ()=>{
+            window.removeEventListener('blur',hide);
+            document.removeEventListener('visibilitychange',hide);
+        };
+    },[]);
     const [code,setCode]=useState('');
     const [ready,setReady]=useState(false);
     const [output,setOutput]=useState(null);
@@ -237,10 +249,10 @@ export default function DirectSync(){
         setWaiting(false);setIncoming(null);verified.current=null;setAuto(false);setCompleted(false);
         link.current?.close();link.current=null;setPeer(null);receipt.current=null;
         setReady(false);setCode('');setNotice('');setEntry(null);setOutput(null);
-        setPassword('');setChoices({});setSent(false);setTarget('');
+        setReveal(false);setPassword('');setChoices({});setSent(false);setTarget('');
     }
     async function run(fn){
-        setBusy(true);
+        setReveal(false);setBusy(true);
         setRecovery(null);
         setNotice('処理中…');
         try{await fn();}catch(e){setNotice(e.message);}
@@ -417,9 +429,14 @@ export default function DirectSync(){
         <fieldset disabled={busy}>
         {!entry && (fileMode ? <>
             <p>依頼は片方の端末だけで作成してください。新しい依頼を作ると前の返信は無効になります。</p>
-            <label>同期パスワード（12文字以上）
-                <input type="password" disabled={!!waiting} autoComplete="off" value={password} onChange={e=>setPassword(e.target.value)}/>
-            </label>
+            <label htmlFor="direct-password">同期パスワード（12文字以上）</label>
+            <div className={styles.password}>
+                <input id="direct-password" type={reveal?'text':'password'} disabled={!!waiting} autoComplete="off"
+                    autoCapitalize="none" autoCorrect="off" spellCheck={false} value={password} onChange={e=>setPassword(e.target.value)}/>
+                <button type="button" disabled={!!waiting} aria-controls="direct-password" aria-pressed={reveal}
+                    onClick={()=>setReveal(v=>!v)}>{reveal?'隠す':'表示'}</button>
+            </div>
+            <small>大容量のファイルは両端末を更新し、「保存する」で保存して送信してください。受信側は下のファイル選択から読み込めます（最大1 GiB）。</small>
             {incoming && !recovery?.retry && <button type="button" disabled={password.length<12}
                 onClick={()=>run(()=>receive(incoming,password))}>受信内容を確認　{incoming.name}</button>}
             {recovery && <div role="alert" className={styles.recovery}>
@@ -430,11 +447,11 @@ export default function DirectSync(){
             </div>}
             {destination}
             <button type="button" disabled={!!waiting||!!incoming||password.length<12} onClick={()=>run(async()=>{
-                setCompleted(false);setOutput(null);await deliver(await request(target,password),false);
+                setCompleted(false);setOutput(null);await deliver(await request(target,password,null,false,false,setNotice),false);
             })}>依頼ファイルを作成</button>
             {output && <Download key={output.name} file={output} report={setNotice}/>}
             {!isMobileTarget && typeof window!=='undefined' && window.radexamDirect?.inbox && <div>
-                <p>待機中の3分間、「ダウンロード」に届いた同期ファイルを自動で開きます。画面に表示中の依頼への返信は、依頼作成後かつ直近3分以内に届いたものも確認します。反映前に内容をご確認ください。</p>
+                <p>待機中の3分間、「ダウンロード」に届いた256 MiB以下の同期ファイルを自動で開きます。画面に表示中の依頼への返信は、依頼作成後かつ直近3分以内に届いたものも確認します。反映前に内容をご確認ください。</p>
                 {waiting ? <button type="button" onClick={()=>{setWaiting(false);setNotice('待機を停止しました。');}}>受信待機を停止</button> :
                     ['request','reply'].map(kind=><button key={kind} type="button" disabled={password.length<12}
                         onClick={()=>run(async()=>{
@@ -500,7 +517,7 @@ export default function DirectSync(){
         {!busy && !ready && !code && !entry && <>
             <InventoryChecks disabled={!!(waiting||incoming||output)}/>
         </>}
-        <details><summary>転送上限とバックアップ</summary><small>新版同士のQR同期は片道1 GiBまで（画像1枚32 MiB、画像・PDFを除く情報64 MiB）。旧版との同期・ファイルは256 MiB、モバイル共有は変換前32 MiBまで。</small>
+        <details><summary>転送上限とバックアップ</summary><small>新版同士のQR同期と保存・手動読み込みは片道1 GiBまで（画像1枚32 MiB、大容量形式の画像・PDF以外の情報64 MiB）。PCのアプリ内共有・自動受信とAndroidの共有先からの受信は256 MiBまで、モバイルの共有ボタンは変換前32 MiBまで。</small>
         </details>
         <details><summary>同期範囲と注意点</summary><p>問題・画像・正解・解説・演習履歴・中断履歴を双方向で共有します。核医学の巻末図を表示するため、参照先のPDFはファイル全体を送ります。削除は伝わらず、相手に残った項目が復元されることがあります。</p></details>
     </section>;

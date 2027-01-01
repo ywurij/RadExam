@@ -16,7 +16,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('message', event => {
     if (event.data === 'release') event.ports[0]?.postMessage({
-        build:VERSION.slice(0,12), notes:'直接同期の手順を表示し、QRの再表示とファイルの再試行に対応しました。'
+        build:VERSION.slice(0,12), notes:'同期ファイルの保存・手動読み込みが最大1 GiBになり、同期パスワードの表示を切り替えられます。'
     });
     if (event.data === 'activate') event.waitUntil(self.skipWaiting());
 });

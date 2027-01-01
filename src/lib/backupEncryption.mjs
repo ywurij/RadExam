@@ -119,7 +119,7 @@ export const isEncryptedBackupBlob = async file => {
     return MAGIC.every((value, index) => prefix[index] === value);
 };
 
-export const encryptBackupBlob = async (plaintext, passphrase) => {
+export const encryptBackupBlob = async (plaintext, passphrase, onProgress) => {
     if (!(plaintext instanceof Blob) || plaintext.size > MAX_PLAINTEXT_BYTES) {
         throw new Error('バックアップファイルのサイズが上限を超えています。');
     }
@@ -154,13 +154,14 @@ export const encryptBackupBlob = async (plaintext, passphrase) => {
             additionalData: aadForChunk(headerBytes, index),
             tagLength: 128,
         }, key, plaintextChunk));
-        parts.push(uint32Bytes(ciphertext.length), iv, ciphertext);
+        parts.push(uint32Bytes(ciphertext.length), iv, new Blob([ciphertext]));
+        onProgress?.(index+1,header.chunkCount);
     }
 
     return new Blob(parts, { type: 'application/x-radexam-encrypted-backup' });
 };
 
-export const decryptBackupBlob = async (encrypted, passphrase) => {
+export const decryptBackupBlob = async (encrypted, passphrase, onProgress) => {
     if (!(encrypted instanceof Blob) || !(await isEncryptedBackupBlob(encrypted))) {
         throw new Error('暗号化されたRadExamバックアップではありません。');
     }
@@ -211,7 +212,8 @@ export const decryptBackupBlob = async (encrypted, passphrase) => {
                 additionalData: aadForChunk(headerBytes, index),
                 tagLength: 128,
             }, key, ciphertext);
-            plaintextParts.push(plaintext);
+            plaintextParts.push(new Blob([plaintext]));
+            onProgress?.(index+1,header.chunkCount);
         }
     } catch (error) {
         if (/サイズ|途中/.test(error?.message || '')) throw error;

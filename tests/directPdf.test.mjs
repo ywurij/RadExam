@@ -53,3 +53,29 @@ test('encrypted file exchange supports PDF-only replacement and protects simulta
     assert.equal(await result.directPdfs[key].text(),await current.directPdfs[key].text());
     assert.equal(Object.keys(result.directPdfs).length,1);
 });
+
+test('large file round trip preserves raw image and PDF, validates password and file length',async()=>{
+    const blob=pdf(new Uint8Array(9*1024*1024));
+    const image=new Blob(['abc'],{type:'image/png'});
+    const data={...withPdf(blob),images:{pic:image}};
+    const source=await snapshot(data);
+    const file=await seal(packet(source,pc,null),password);
+    assert.ok(file.size>blob.size && file.size<blob.size+65536);
+    await assert.rejects(openPacket(file,password+'x'),/パスワード/);
+    await assert.rejects(openPacket(file.slice(0,-1),password));
+    const received=await openPacket(file,password);
+    const plan=await inspect(await snapshot(fixture),received,phone);
+    assert.equal(plan.conflicts.length,0);
+    const values=Object.fromEntries(received.changes);
+    assert.equal(await values[JSON.stringify(['images','pic'])].text(),'abc');
+    assert.equal(values[JSON.stringify(['pdfs',key])].size,blob.size);
+});
+test('binary file rejects unexpected media length and oversized input',async()=>{
+    const {filePayload,binaryPayload,fileLimit}=await import('../src/lib/direct/filePayload.mjs');
+    const plain=binaryPayload({changes:[[JSON.stringify(['pdfs',key]),pdf(new Uint8Array(9*1024*1024))]]});
+    for(const invalid of [new Blob([plain,'!']),plain.slice(0,-1)]){
+        const payload=await filePayload(invalid,256*1024*1024);
+        assert.throws(()=>payload.restore(JSON.parse(payload.json).changes),/形式またはサイズ/);
+    }
+    await assert.rejects(openPacket({size:fileLimit+1},password),/1 GiB/);
+});
