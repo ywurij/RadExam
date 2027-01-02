@@ -74,3 +74,26 @@ test('5000 edits, 1000 conflicts, bulk resolution preserves explicit choices',as
     assert.equal(qs.filter(q=>q.explanation==='remote').length,4999);
     assert.equal(qs[0].explanation,'local');
 });
+
+test('mobile reply with multiple media crosses send windows and checks offsets',async()=>{
+    const {encodeSegment,decodeSegment}=await import('../src/lib/direct/rtc.mjs');
+    const images={a:image(5),b:new Blob([new Uint8Array(300001)],{type:'image/png'})};
+    const tx=await prepareBulk(packet(await snapshot({...empty,images}),from,to,{},crypto.randomUUID()),pass);
+    const rx=await startBulk(tx.manifest,pass,from,to,retryCache());
+    const frame=await tx.frame(0);
+    const parts=[];
+    let received=0;
+    for(let i=0;i<frame.size;i+=262144){
+        const bytes=new Uint8Array(await frame.slice(i,i+262144).arrayBuffer());
+        for(let j=0;j<bytes.length;j+=12000){
+            const text=encodeSegment(bytes.subarray(j,j+12000),i+j);
+            const part=decodeSegment(text,received);
+            received+=part.byteLength;
+            assert.throws(()=>decodeSegment(text,received),/順序/);
+            parts.push(part);
+        }
+    }
+    await assert.rejects(rx.accept(new Blob(parts.slice(1))),/予定 300030 B/);
+    await rx.accept(new Blob(parts));
+    assert.equal(rx.finish().changes.length,2);
+});

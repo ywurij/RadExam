@@ -32,6 +32,17 @@ export async function postAnswer(url,send=fetch){
     }catch{return false;}
 }
 
+// Keep encrypted mobile replies on one ordered text path, including the
+// frame boundary. The byte offset resets at each manifest/frame.
+export function encodeSegment(bytes,offset){
+    return 'seg:'+offset+':'+btoa(String.fromCharCode(...bytes));
+}
+export function decodeSegment(text,expected){
+    const match=/^seg:(\d{1,8}):([A-Za-z0-9+/]{1,16384}={0,2})$/.exec(text);
+    if(!match || Number(match[1])!==expected) throw Error('返信の分割順序が不正です（受信済み '+expected+' B）。');
+    return Uint8Array.from(atob(match[2]),c=>c.charCodeAt(0)).buffer;
+}
+
 async function description(pc) {
     await pc.setLocalDescription();
     for (let i=0; i<150 && pc.iceGatheringState !== 'complete'; i++) await delay(100);
@@ -114,7 +125,7 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
         dc.onopen=()=>{
             hello=(async()=>{
                 const auth=keys ? await proof(keys,self.id,...endpoints()) : {};
-                dc.send(JSON.stringify({version:2,...self,...auth,bulk:1,appendix:1}));
+                dc.send(JSON.stringify({version:2,...self,...auth,bulk:1,appendix:1,segments:1}));
             })();
             hello.catch(abort);
         };
@@ -146,7 +157,7 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
                     const info=JSON.parse(data);
                     if(info.version!==2 || typeof info.name!=='string'||info.name.length>36||
                         !/^[a-f0-9-]{36}$/.test(info.id)||info.id===self.id) throw Error();
-                    peer={id:info.id,name:info.name,bulk:info.bulk===1,appendix:info.appendix===1};
+                    peer={id:info.id,name:info.name,bulk:info.bulk===1,appendix:info.appendix===1,segments:info.segments===1};
                     await hello;
                     if(keys && info.key){
                         if(!await verify(info,...endpoints())) throw Error();
@@ -208,6 +219,9 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
                 await receive(blob,secret,peer.id);
                 return;
             }
+            if(peer.segments && typeof data==='string' && data.startsWith('seg:')){
+                data=decodeSegment(data,length);
+            }
             const max=peer.bulk?(stream?maxFrame:maxManifest):limit;
             if (!(data instanceof ArrayBuffer)||!data.byteLength||(length+=data.byteLength)>max) return abort(Error('受信データが不正です。'));
             chunks.push(data);
@@ -260,7 +274,13 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
                         if(channel.readyState!=='open') throw Error('送信中断');
                         await delay(10);
                     }
-                    for(let j=0;j<bytes.length;j+=16384) channel.send(bytes.buffer.slice(j,j+16384));
+                    if(bytes.length!==Math.min(262144,part.size-i)) throw Error('送信データの読み込みが途中で終了しました。');
+                    if(peer.segments && !window.radexamDirect){
+                        for(let j=0;j<bytes.length;j+=12000)
+                            channel.send(encodeSegment(bytes.subarray(j,j+12000),i+j));
+                    }else{
+                        for(let j=0;j<bytes.length;j+=16384) channel.send(bytes.buffer.slice(j,j+16384));
+                    }
                     if(i%2097152===0) heartbeat();
                 }
             };

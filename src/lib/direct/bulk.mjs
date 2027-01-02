@@ -62,13 +62,25 @@ export async function prepareBulk(msg,password){
     if(manifest.size>maxManifest||manifest.size+total+groups.length*28>maxTransfer)
         throw Error('QR同期は画像・PDFを除く情報64 MiB、合計1 GiBまでです。');
     return {manifest,total,groups,async frame(index){
-        const block=new Blob(groups[index].rows.map(row=>{
+        // Read IndexedDB-backed blobs individually. Do not rely on composing
+        // slices of different backing files into one virtual Blob on WebKit.
+        const group=groups[index];
+        const block=new Uint8Array(group.size);
+        let offset=0;
+        for(const row of group.rows){
             const source=msg.changes[row.index][1];
-            return row.part==null?source:source.slice(row.offset,row.offset+row.size);
-        }));
+            const piece=row.part==null?source:source.slice(row.offset,row.offset+row.size);
+            const bytes=new Uint8Array(await piece.arrayBuffer());
+            if(bytes.length!==row.size) throw Error(`送信元のブロック ${index+1} 読み込みエラー（${bytes.length}/${row.size} B）。`);
+            block.set(bytes,offset);
+            offset+=bytes.length;
+        }
         const iv=crypto.getRandomValues(new Uint8Array(12));
-        const encrypted=await crypto.subtle.encrypt(options(iv,index),key,await block.arrayBuffer());
-        return new Blob([iv,encrypted]);
+        const encrypted=await crypto.subtle.encrypt(options(iv,index),key,block);
+        const frame=new Uint8Array(group.size+28);
+        frame.set(iv);
+        frame.set(new Uint8Array(encrypted),12);
+        return new Blob([frame]);
     }};
 }
 
@@ -126,7 +138,8 @@ export async function startBulk(manifest,password,from,to,cache){
     }
     return {advance,async accept(frame){
         const group=groups[index];
-        if(!group||frame.size!==group.size+28) invalid(`ブロック ${index+1} のサイズ`);
+        if(!group) invalid(`予定外のブロック ${index+1}`);
+        if(frame.size!==group.size+28) invalid(`ブロック ${index+1} 受信 ${frame.size} B／予定 ${group.size+28} B`);
         const iv=await frame.slice(0,12).arrayBuffer();
         const plain=await crypto.subtle.decrypt(options(iv,index),key,await frame.slice(12).arrayBuffer());
         const block=new Blob([plain]);

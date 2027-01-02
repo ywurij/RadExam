@@ -16,7 +16,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('message', event => {
     if (event.data === 'release') event.ports[0]?.postMessage({
-        build:VERSION.slice(0,12), notes:'iPadのQR接続と自動同期を調整し、分割受信エラーの詳細を表示します。'
+        build:VERSION.slice(0,12), notes:'iPadからの返信の転送方式を変更し、画像・PDFの分割サイズを送受信時に確認します。'
     });
     if (event.data === 'activate') event.waitUntil(self.skipWaiting());
 });
