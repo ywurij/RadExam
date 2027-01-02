@@ -1,5 +1,5 @@
 import {fileLimit,binaryPayload,filePayload} from './filePayload.mjs';
-import {appendixRefs,mediaDataUrl} from './pdfs.mjs';
+import {appendixRefs,mediaDataUrl,exactBytes} from './pdfs.mjs';
 import {dataUrlToBlob} from '../dataUrl.mjs';
 import {stable, digest, fingerprint, localScan, fieldPlan, resolveFields} from './fields.mjs';
 import { unpackFile } from './share.mjs';
@@ -11,7 +11,7 @@ const safe = k => typeof k === 'string' && k.length && k.length <= 4096 &&
     !['__proto__','constructor','prototype'].includes(k);
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const uuid = s => typeof s === 'string' && /^[a-f0-9-]{36}$/.test(s);
-export async function snapshot(data,report,{startScan=localScan}={}) {
+export async function snapshot(data,report,{startScan=localScan,repairFrom}={}) {
     const values = {};
     function add(parts, value) {
         const key = JSON.stringify(parts);
@@ -36,8 +36,20 @@ export async function snapshot(data,report,{startScan=localScan}={}) {
     const blobs=keys.filter(k=>values[k] instanceof Blob);
     const rest=keys.filter(k=>!(values[k] instanceof Blob));
     const scan=await startScan();
+    const repairs=new Set();
+    const offered=repairFrom && new Set(repairFrom.map(([key])=>key));
     async function check(key){
-        const fp=await scan.read(JSON.parse(key)[0],values[key]);
+        const type=JSON.parse(key)[0];
+        let fp;
+        try{fp=await scan.read(type,values[key]);}
+        catch(error){
+            if(error.code!=='DIRECT_SIZE' || !offered?.has(key) || !['images','pdfs'].includes(type)) throw error;
+            // Keep the unreadable version distinct during the pre-commit reread.
+            // Only inspect() may supply a replacement after verifying the peer's data.
+            repairs.add(key);
+            hashes[key]='unreadable:'+error.actual+':'+error.expected;
+            return;
+        }
         hashes[key]=fp.hash;
         fields[key]=fp.fields;
     }
@@ -57,10 +69,11 @@ export async function snapshot(data,report,{startScan=localScan}={}) {
         done=end;
     }
     await scan.finish();
-    return {values,hashes,fields,...(data.directPdfs?{appendix:1}:{})};
+    return {values,hashes,fields,...(repairs.size?{repairs}:{}),...(data.directPdfs?{appendix:1}:{})};
 }
 
 export function packet(local, from, to, base = {}, replyTo = null, name = '') {
+    if(local.repairs?.size) throw Error('読み込み異常のあるデータは送信できません。');
     const hashes=base.hashes||base;
     const changes=Object.entries(local.values).filter(([k])=>local.hashes[k]!==hashes[k]);
     // Baselines travel only for changed records. A reply uses the saved pending request.
@@ -110,7 +123,14 @@ export async function openPacket(blob,password,report) {
             pair[1]=dataUrlToBlob(pair[1]);
         }
     }
-    payload.restore?.(message.changes);
+    if(payload.restore){
+        payload.restore(message.changes);
+        for(const pair of message.changes){
+            if(JSON.parse(pair[0])[0]==='images'){
+                pair[1]=new Blob([await exactBytes(pair[1])],{type:pair[1].type});
+            }
+        }
+    }
     return message;
 }
 
@@ -158,7 +178,7 @@ export async function inspect(local, message, device, pending) {
         if(legacy) common=local.values[key] && await digest(JSON.stringify(local.values[key]))===previous[key]
             ? local.hashes[key] : null;
         const record=fieldPlan(key,local,value,remote,common,baseline);
-        if(!local.hashes[key] && previous[key]) restored++;
+        if(local.repairs?.has(key) || (!local.hashes[key] && previous[key])) restored++;
         records.set(key,{...record,value});
     }
     for (const [key,digest] of Object.entries(hashes)) {
@@ -166,6 +186,7 @@ export async function inspect(local, message, device, pending) {
             throw Error('前回のデータがありません。送信側で「全件」を選び直してください。');
         }
     }
+    for(const key of local.repairs||[]) if(!records.has(key)) invalid();
     // Image bytes and legends for the same storage key must follow one decision.
     for(const [key,record] of records){
         if(JSON.parse(key)[0]!=='question') continue;
@@ -188,7 +209,7 @@ export async function inspect(local, message, device, pending) {
     }
     for(const record of records.values()) if(!record.linked) items.push(...record.diffs);
     const conflicts=items.filter(item=>!item.side).map(item=>item.id);
-    return {incoming,conflicts,items,records,peerFields,legacy,restored};
+    return {incoming,conflicts,items,records,peerFields,legacy,restored,repairs:local.repairs?.size||0};
 }
 
 export function merge(data,local,plan,choices) {

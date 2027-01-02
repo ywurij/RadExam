@@ -34,7 +34,7 @@ export async function rename(id,value){
 }
 const lock=fn=>navigator.locks ? navigator.locks.request('radexam-direct',fn) : fn();
 
-export function request(to,password,connected=null,automatic=false,bulk=false,report,appendix=!connected){
+export function request(to,password,connected=null,automatic=false,bulk=false,report,appendix=!connected,resendMedia=false){
     return lock(async()=>{
         const startedAt=Date.now();
         const local=await snapshot(await read(bulk||!connected,appendix),report,bulk?qrOptions:undefined);
@@ -44,11 +44,21 @@ export function request(to,password,connected=null,automatic=false,bulk=false,re
         }
         if(connected && to && connected!==to) throw Error('接続先と送信先が異なります。');
         const msg=packet(local,device(),connected||to||null,saved?.version===2?saved:{},null,identity().name);
+        if(resendMedia && bulk && to && !automatic){
+            // Preserve the shared baseline for edits and conflicts during media repair.
+            const changed=new Set(msg.changes.map(([key])=>key));
+            for(const [key,value] of Object.entries(local.values)){
+                if(!changed.has(key) && value instanceof Blob) msg.changes.push([key,value]);
+            }
+        }
         if(saved?.receipt) msg.receipt=saved.receipt;
         const blob=bulk?await prepareBulk(msg,password):await seal(msg,password,report);
         await store.setItem('pending',{startedAt,outgoing:breakdown(msg.changes),count:msg.changes.length,id:msg.id,to:msg.to,hashes:msg.hashes,fields:local.fields});
         return blob;
     });
+}
+function reviewOptions(bulk,msg){
+    return bulk && !msg.replyTo ? {...qrOptions,repairFrom:msg.changes} : bulk?qrOptions:undefined;
 }
 export async function preview(blob,password,connected=null,report){
     const viaQR=!!connected;
@@ -57,7 +67,7 @@ export async function preview(blob,password,connected=null,report){
     if(connected && msg.from!==connected) throw Error('接続相手が一致しません。');
     if (await store.getItem('seen:'+msg.id)) throw Error('このデータは反映済みです。新しい依頼を作成してください。');
     const data=await read(bulk||(!viaQR && msg.format==='radexam-sync-2'),msg.appendix===1);
-    const local=await snapshot(data,report,bulk?qrOptions:undefined);
+    const local=await snapshot(data,report,reviewOptions(bulk,msg));
     const pending=msg.replyTo ? await store.getItem('pending') : null;
     const plan=await inspect(local,msg,device(),pending);
     return {msg,data,local,plan,password,pending,bulk,report,viaQR};
@@ -87,7 +97,7 @@ export function applyPreview({msg,data,local,plan,password,pending,bulk,report,v
             : packet(result,device(),msg.from,msg.hashes,msg.id,identity().name);
         const reply=response ? await (bulk?prepareBulk:seal)(response,password,report) : null;
         const fresh=await read(bulk||(!viaQR && msg.format==='radexam-sync-2'),msg.appendix===1);
-        const current=await snapshot(fresh,report,bulk?qrOptions:undefined);
+        const current=await snapshot(fresh,report,reviewOptions(bulk,msg));
         const differs=(a,b)=>Object.keys(a).length!==Object.keys(b).length ||
             Object.keys(a).some(key=>a[key]!==b[key]);
         if (differs(current.hashes,local.hashes)) {

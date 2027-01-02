@@ -142,10 +142,11 @@ export async function startBulk(manifest,password,from,to,cache){
         if(frame.size!==group.size+28) invalid(`ブロック ${index+1} 受信 ${frame.size} B／予定 ${group.size+28} B`);
         const iv=await frame.slice(0,12).arrayBuffer();
         const plain=await crypto.subtle.decrypt(options(iv,index),key,await frame.slice(12).arrayBuffer());
-        const block=new Blob([plain]);
+        const block=new Uint8Array(plain);
         let pos=0;
         for(const row of group.rows){
-            const blob=block.slice(pos,pos+row.size,row.type);
+            // Persist each image with its own backing bytes, never a view of the whole group.
+            const blob=new Blob([block.slice(pos,pos+row.size)],{type:row.type});
             const hash=row.part==null?(await fingerprint('images',blob)).hash:await blockHash(blob);
             if(hash!==row.hash) invalid(`ブロック ${index+1} の内容照合`);
             assign(row,blob);

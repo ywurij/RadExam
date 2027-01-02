@@ -16,7 +16,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('message', event => {
     if (event.data === 'release') event.ports[0]?.postMessage({
-        build:VERSION.slice(0,12), notes:'QR同期で96 KiBごとに受信を確認し、通信が止まった段階を表示します。'
+        build:VERSION.slice(0,12), notes:'QR同期で画像を個別に保存し、読み込みサイズが異なる画像は画像・PDFの再送で確認して復旧できます。'
     });
     if (event.data === 'activate') event.waitUntil(self.skipWaiting());
 });

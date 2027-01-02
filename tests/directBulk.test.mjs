@@ -97,3 +97,24 @@ test('mobile reply with multiple media crosses send windows and checks offsets',
     await rx.accept(new Blob(parts));
     assert.equal(rx.finish().changes.length,2);
 });
+
+test('oversized iPad read requires a verified replacement and review, never a truncated reply',async()=>{
+    const imageKey='["images","a"]';
+    const original=new Blob([new Uint8Array(1139978)],{type:'image/png'});
+    const bad=new Blob([original],{type:original.type});
+    bad.arrayBuffer=async()=>new ArrayBuffer(4042515);
+    const data={...empty,images:{a:bad}};
+    const pc=await snapshot({...empty,images:{a:original}});
+    const full=packet(pc,from,to);
+    await assert.rejects(snapshot(data),/4042515\/1139978/);
+    await assert.rejects(snapshot(data,null,{repairFrom:[]}),/すべて再送/);
+    const local=await snapshot(data,null,{repairFrom:full.changes});
+    assert.throws(()=>packet(local,to,from),/送信できません/);
+    await assert.rejects(inspect(local,{...full,changes:[[imageKey,image(1)]]},to));
+    const plan=await inspect(local,full,to);
+    assert.equal(plan.restored,1);
+    assert.equal(plan.repairs,1);
+    const repaired=merge(data,local,plan,{});
+    assert.equal(repaired.images.a,original);
+    assert.deepEqual(packet(await snapshot(repaired),to,from,full.hashes,full.id).changes,[]);
+});

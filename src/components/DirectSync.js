@@ -512,6 +512,7 @@ export default function DirectSync(){
             {ready && !auto && !sent && !isMobileTarget && <>{destination}
                 {!target && <p>全件を送ります。接続した端末の名前とIDを確認してください。</p>}
                 <button type="button" onClick={()=>run(async()=>deliver(await request(target,link.current.key,peer.id,false,peer.bulk,setNotice,peer.appendix),false))}>接続先に送信</button>
+                {target && peer.bulk && <button type="button" onClick={()=>run(async()=>deliver(await request(target,link.current.key,peer.id,false,true,setNotice,peer.appendix,true),false))}>画像・PDFをすべて再送して同期</button>}
             </>}
         </>)}
         </fieldset>

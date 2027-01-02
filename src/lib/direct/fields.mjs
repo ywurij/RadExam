@@ -49,7 +49,7 @@ async function imageFingerprint(blob){
 }
 // Local snapshots only. Never trust a filename, size or timestamp as a content key.
 // Bump the version if fieldsOf, canonicalization or the wire fingerprint changes.
-const cacheKey='local-scan', version=1, maxChars=4*1024*1024, maxEntries=20000;
+const cacheKey='local-scan', version=2, maxChars=4*1024*1024, maxEntries=20000;
 export function createScanCache(store){
     let previous;
     async function restore(){

@@ -113,7 +113,8 @@ export default function DirectReview({entry,choices,setChoices,localName,remoteN
             {[...totals].map(([k,count])=><div key={k}>{labels[k]||k}　{count}件</div>)}
         </details>}
         {outgoing>0 && <p>このほか、相手にないデータやこの端末だけで更新されたデータ {outgoing}件を返信します。</p>}
-        {plan.restored>0 && <p>端末にないデータ {plan.restored}件が再登録されます。</p>}
+        {plan.repairs>0 && <p>読み込みサイズが一致しない画像・PDF {plan.repairs}件を送信元のデータで置き換えます。送信元で正しく表示できることを確認してから反映してください。</p>}
+        {plan.restored>plan.repairs && <p>端末にないデータ {plan.restored-plan.repairs}件が再登録されます。</p>}
         {rows.length>0 && <fieldset disabled={busy}>
             <div className={styles.filters}>
                 {Object.entries({exam:'試験',year:'年度',label:'項目'}).map(([key,label])=>

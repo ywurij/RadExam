@@ -21,8 +21,16 @@ export function appendixRefs(exams){
 
 export const pdfBlock=4*1024*1024;
 const cache=new WeakMap();
+export async function exactBytes(blob){
+    const bytes=await blob.arrayBuffer();
+    if(bytes.byteLength!==blob.size){
+        throw Object.assign(Error(`保存データの読み込みサイズが一致しません（${bytes.byteLength}/${blob.size} B）。PCで手動確認を有効にして「画像・PDFをすべて再送して同期」を選択してください。`),
+            {code:'DIRECT_SIZE',actual:bytes.byteLength,expected:blob.size});
+    }
+    return bytes;
+}
 export async function blockHash(blob){
-    const hash=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer());
+    const hash=await crypto.subtle.digest('SHA-256',await exactBytes(blob));
     return btoa(String.fromCharCode(...new Uint8Array(hash)));
 }
 export function pdfHashes(blob){
