@@ -16,7 +16,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('message', event => {
     if (event.data === 'release') event.ports[0]?.postMessage({
-        build:VERSION.slice(0,12), notes:'iPadからの返信の転送方式を変更し、画像・PDFの分割サイズを送受信時に確認します。'
+        build:VERSION.slice(0,12), notes:'QR同期で96 KiBごとに受信を確認し、通信が止まった段階を表示します。'
     });
     if (event.data === 'activate') event.waitUntil(self.skipWaiting());
 });

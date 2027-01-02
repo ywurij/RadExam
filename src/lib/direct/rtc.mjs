@@ -88,25 +88,31 @@ export async function photograph(file){
 export function connection({receive,status,fail,ready,self,confirmed,keys,trusted,cache}){
     const pc=new RTCPeerConnection({iceServers:[]});
     let phase='hello',channel,secret,peer,closed=false,finished=false;
-    let waiting,watchdog;
+    let waiting,watchdog,checkpoint;
+    let stage='端末確認',sentBytes=0,receivedBytes=0;
+    function transportError(reason){
+        return Error(`${reason}（${stage}、送信 ${sentBytes} B、受信 ${receivedBytes} B、ICE ${pc.iceConnectionState}）。`);
+    }
     const lifetime=new AbortController();
     function heartbeat(){
         clearTimeout(watchdog);
         watchdog=setTimeout(()=>abort(Error('転送が停止しました。QRを再表示して再接続してください。')),120000);
     }
     const timeout=setTimeout(()=>abort(Error('接続期限切れ。Wi-Fiとファイアウォールを確認してください。')),180000);
-    function close(){
+    function close(cause){
         closed=true;
         lifetime.abort();
         clearTimeout(watchdog);
-        waiting?.reject(Error('転送が中断されました。画面を閉じずにQRを再表示して再接続してください。'));
+        const error=cause || Error('転送が中断されました。');
+        checkpoint?.reject(error);
+        waiting?.reject(error);
         clearTimeout(timeout);
         if(channel) channel.onmessage=null;
         pc.close();
         window.radexamDirect?.signal('close');
     }
     function abort(error){
-        if (!closed) {close();if(!finished)fail(error);}
+        if (!closed) {close(error);if(!finished)fail(error);}
     }
     function bind(dc){
         if(dc.label!=='radexam-sync-2') return abort(Error('両端末を最新版に更新してください。'));
@@ -125,7 +131,7 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
         dc.onopen=()=>{
             hello=(async()=>{
                 const auth=keys ? await proof(keys,self.id,...endpoints()) : {};
-                dc.send(JSON.stringify({version:2,...self,...auth,bulk:1,appendix:1,segments:1}));
+                dc.send(JSON.stringify({version:2,...self,...auth,bulk:1,appendix:1,segments:1,pace:1}));
             })();
             hello.catch(abort);
         };
@@ -135,12 +141,16 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
             status(window.radexamDirect?'接続しました。送信を開始してください。':'接続しました。PCからの送信を待っています。');
             ready({...peer,automatic:agreed});
         };
-        dc.onclose=()=>abort(Error('通信が終了しました。'));
-        dc.onerror=()=>abort(Error('通信エラー。再接続してください。'));
+        dc.onclose=()=>abort(transportError('通信が終了しました'));
+        dc.onerror=e=>abort(transportError('通信エラー '+(e.error?.errorDetail||e.error?.name||'')));
         let queue=Promise.resolve();
         let queued=0;
         dc.onmessage=({data})=>{
             // A reply can be sent from inside receive(); acknowledgements must not wait behind it.
+            if(checkpoint && data===checkpoint.expected){
+                checkpoint.resolve();
+                return;
+            }
             if(waiting && typeof data==='string' && /^next:\d{1,6}$/.test(data)){
                 waiting.resolve(Number(data.slice(5)));
                 return;
@@ -157,7 +167,7 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
                     const info=JSON.parse(data);
                     if(info.version!==2 || typeof info.name!=='string'||info.name.length>36||
                         !/^[a-f0-9-]{36}$/.test(info.id)||info.id===self.id) throw Error();
-                    peer={id:info.id,name:info.name,bulk:info.bulk===1,appendix:info.appendix===1,segments:info.segments===1};
+                    peer={id:info.id,name:info.name,bulk:info.bulk===1,appendix:info.appendix===1,segments:info.segments===1,pace:info.pace===1};
                     await hello;
                     if(keys && info.key){
                         if(!await verify(info,...endpoints())) throw Error();
@@ -189,6 +199,10 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
                 return;
             }
             if(phase!=='data') throw Error('同期の順序が不正です。');
+            if(peer.pace && typeof data==='string' && data==='check:'+receivedBytes && length){
+                dc.send('ok:'+receivedBytes);
+                return;
+            }
             if(peer.bulk && (data==='manifest'||data==='frame') && length){
                 const part=new Blob(chunks);
                 chunks=[];length=0;
@@ -209,6 +223,7 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
                 const msg=stream.finish();
                 clearTimeout(watchdog);
                 stream=null;phase='review';
+                stage='内容確認・反映';
                 await receive(msg,secret,peer.id);
                 return;
             }
@@ -224,6 +239,8 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
             }
             const max=peer.bulk?(stream?maxFrame:maxManifest):limit;
             if (!(data instanceof ArrayBuffer)||!data.byteLength||(length+=data.byteLength)>max) return abort(Error('受信データが不正です。'));
+            stage=stream?'画像・PDF受信':'同期情報受信';
+            receivedBytes+=data.byteLength;
             chunks.push(data);
             if(chunks.length===1 || chunks.length%128===0) heartbeat();
             if (!stream && chunks.length%128===0) status('受信中 '+Math.round(length/1048576)+' MiB');
@@ -268,23 +285,34 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
             const sendPart=async part=>{
                 heartbeat();
                 // Read a bounded window instead of scheduling one Blob read per SCTP message.
-                for(let i=0;i<part.size;i+=262144){
-                    const bytes=new Uint8Array(await part.slice(i,i+262144).arrayBuffer());
+                const step=peer.pace?98304:262144;
+                for(let i=0;i<part.size;i+=step){
+                    const bytes=new Uint8Array(await part.slice(i,i+step).arrayBuffer());
                     while(channel.bufferedAmount>524288){
                         if(channel.readyState!=='open') throw Error('送信中断');
                         await delay(10);
                     }
-                    if(bytes.length!==Math.min(262144,part.size-i)) throw Error('送信データの読み込みが途中で終了しました。');
+                    if(bytes.length!==Math.min(step,part.size-i)) throw Error('送信データの読み込みが途中で終了しました。');
                     if(peer.segments && !window.radexamDirect){
                         for(let j=0;j<bytes.length;j+=12000)
                             channel.send(encodeSegment(bytes.subarray(j,j+12000),i+j));
                     }else{
                         for(let j=0;j<bytes.length;j+=16384) channel.send(bytes.buffer.slice(j,j+16384));
                     }
-                    if(i%2097152===0) heartbeat();
+                    sentBytes+=bytes.length;
+                    // Bound in-flight data even when bufferedAmount drains before
+                    // the receiver processes a burst. Do not queue ACKs behind receive().
+                    if(peer.pace){
+                        await new Promise((resolve,reject)=>{
+                            checkpoint={expected:'ok:'+sentBytes,resolve,reject};
+                            channel.send('check:'+sentBytes);
+                        }).finally(()=>{checkpoint=null;});
+                        heartbeat();
+                    }else if(i%2097152===0) heartbeat();
                 }
             };
             const exchange=async(part,marker)=>{
+                stage=marker==='manifest'?'同期情報送信':'画像・PDF送信';
                 await sendPart(part);
                 const index=await new Promise((resolve,reject)=>{
                     waiting={resolve,reject};
@@ -314,6 +342,7 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
             }else await sendPart(blob);
             clearTimeout(watchdog);
             phase=window.radexamDirect?'data':'receipt';
+            stage=window.radexamDirect?'返信待ち':'反映確認待ち';
             channel.send(peer.bulk?'complete':'end');
         },
     };
