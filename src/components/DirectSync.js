@@ -12,7 +12,7 @@ import {signingKeys,trusted,allowAuto,request,preview,applyPreview,peers,identit
 import {fileRecovery,syncStep} from '@/lib/direct/guidance.mjs';
 import {describeCounts} from '@/lib/direct/history.mjs';
 import {retryCache} from '@/lib/direct/bulk.mjs';
-import {connection} from '@/lib/direct/rtc.mjs';
+import {connection,postAnswer} from '@/lib/direct/rtc.mjs';
 import styles from './DirectSync.module.scss';
 
 function InventoryCheck({disabled,records=false,onChecking}){
@@ -347,10 +347,25 @@ export default function DirectSync(){
             setNotice('接続準備中…');
             const result=scanned?await rtc.join(scanned):await rtc.host(ip);
             if(link.current!==rtc || !result) return;
+            const appleMobile=/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+                (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints>1);
+            if(scanned && tryOpen && appleMobile){
+                const posted=await postAnswer(result);
+                if(link.current!==rtc || verified.current) return;
+                if(posted){
+                    setNotice('接続応答を送信しました。PCの確認を待っています。');
+                    setCode(result);
+                    return;
+                }
+            }
             setCode(result);
             if(scanned && tryOpen){
                 // Never replace the PWA document holding the live RTCPeerConnection.
                 try{window.open(result,'_blank','noopener,noreferrer');}catch{/* manual link below */}
+            }
+            if(scanned && tryOpen && appleMobile){
+                setNotice('自動で開かない場合は「接続する」を1回押し、同期画面に戻ってください。登録済みならその後は自動で同期します。');
+                return;
             }
             setNotice(scanned?'接続が進まない場合は「接続する」を押してください。タブが残った場合は閉じて戻ってください。':'3分以内に自分の端末だけで読み取ってください。');
         }catch(e){rtc.close();throw e;}

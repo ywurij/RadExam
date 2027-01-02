@@ -16,7 +16,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('message', event => {
     if (event.data === 'release') event.ports[0]?.postMessage({
-        build:VERSION.slice(0,12), notes:'同期ファイルの保存・手動読み込みが最大1 GiBになり、同期パスワードの表示を切り替えられます。'
+        build:VERSION.slice(0,12), notes:'iPadのQR接続と自動同期を調整し、分割受信エラーの詳細を表示します。'
     });
     if (event.data === 'activate') event.waitUntil(self.skipWaiting());
 });

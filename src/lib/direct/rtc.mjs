@@ -5,6 +5,33 @@ import isLabAddress from '../../../electron/direct/address.cjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 
+export async function waitForForeground(page,signal){
+    if(signal.aborted || !page.hidden) return;
+    await new Promise(resolve=>{
+        function resume(){
+            if(page.hidden && !signal.aborted) return;
+            page.removeEventListener('visibilitychange',resume);
+            signal.removeEventListener('abort',resume);
+            resolve();
+        }
+        page.addEventListener('visibilitychange',resume);
+        signal.addEventListener('abort',resume);
+    });
+}
+
+// Use the existing encrypted answer endpoint when the browser permits LAN requests.
+export async function postAnswer(url,send=fetch){
+    const target=new URL(url);
+    if(target.protocol!=='http:' || !isLabAddress(target.hostname) || !/^\/reply\/[\w-]+$/.test(target.pathname)) return false;
+    try{
+        const response=await send(target.origin+'/answer',{
+            method:'POST',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',
+            signal:AbortSignal.timeout(1800),body:Uint8Array.from(atob(target.pathname.slice(7).replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0))
+        });
+        return response.ok;
+    }catch{return false;}
+}
+
 async function description(pc) {
     await pc.setLocalDescription();
     for (let i=0; i<150 && pc.iceGatheringState !== 'complete'; i++) await delay(100);
@@ -51,6 +78,7 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
     const pc=new RTCPeerConnection({iceServers:[]});
     let phase='hello',channel,secret,peer,closed=false,finished=false;
     let waiting,watchdog;
+    const lifetime=new AbortController();
     function heartbeat(){
         clearTimeout(watchdog);
         watchdog=setTimeout(()=>abort(Error('転送が停止しました。QRを再表示して再接続してください。')),120000);
@@ -58,6 +86,7 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
     const timeout=setTimeout(()=>abort(Error('接続期限切れ。Wi-Fiとファイアウォールを確認してください。')),180000);
     function close(){
         closed=true;
+        lifetime.abort();
         clearTimeout(watchdog);
         waiting?.reject(Error('転送が中断されました。画面を閉じずにQRを再表示して再接続してください。'));
         clearTimeout(timeout);
@@ -123,6 +152,11 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
                         if(!await verify(info,...endpoints())) throw Error();
                         peer.key=info.key;
                         allow=await trusted(peer);
+                        // The answer tab can suspend the PWA. Withhold consent until it resumes.
+                        if(allow && !window.radexamDirect){
+                            await waitForForeground(document,lifetime.signal);
+                            if(closed) return;
+                        }
                         phase='consent';
                         dc.send(allow?'auto':'manual');
                     }else connected();
@@ -226,7 +260,7 @@ export function connection({receive,status,fail,ready,self,confirmed,keys,truste
                         if(channel.readyState!=='open') throw Error('送信中断');
                         await delay(10);
                     }
-                    for(let j=0;j<bytes.length;j+=16384) channel.send(bytes.subarray(j,j+16384));
+                    for(let j=0;j<bytes.length;j+=16384) channel.send(bytes.buffer.slice(j,j+16384));
                     if(i%2097152===0) heartbeat();
                 }
             };
