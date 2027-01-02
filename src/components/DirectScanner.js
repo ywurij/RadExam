@@ -47,6 +47,25 @@ export default function DirectScanner({onCode,autoOpen}) {
     const active=useRef(null);
     const [running,setRunning]=useState(false);
     const [hint,setHint]=useState('');
+    const [canUsePopup,setCanUsePopup]=useState(false);
+    const [pending,setPending]=useState(false);
+    useEffect(()=>{
+        const apple=/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+            (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints>1);
+        if(!autoOpen || !apple || !navigator.permissions?.query) return;
+        let disposed=false,permission;
+        const update=()=>setCanUsePopup(permission.state==='granted');
+        navigator.permissions.query({name:'camera'}).then(result=>{
+            if(disposed) return;
+            permission=result;
+            update();
+            permission.addEventListener('change',update);
+        }).catch(()=>{ /* The inline scanner also works without Permissions API. */ });
+        return ()=>{
+            disposed=true;
+            permission?.removeEventListener('change',update);
+        };
+    },[autoOpen]);
 
     function stop(keep=false){
         const session=active.current;
@@ -54,10 +73,15 @@ export default function DirectScanner({onCode,autoOpen}) {
         session?.stream?.getTracks().forEach(track=>track.stop());
         if(session?.scanner && keep!==true) session.scanner.popup.close();
         if(video.current) video.current.srcObject=null;
+        clearTimeout(session?.timer);
+        setPending(false);
         setRunning(false);
     }
     useEffect(()=>{
-        function hide(){if(document.hidden && !active.current?.scanner) stop();}
+        // Permission sheets can temporarily hide the page.
+        function hide(){
+            if(document.hidden && active.current?.stream && !active.current.scanner) stop();
+        }
         document.addEventListener('visibilitychange',hide);
         window.addEventListener('pagehide',stop);
         return ()=>{
@@ -66,11 +90,9 @@ export default function DirectScanner({onCode,autoOpen}) {
             stop();
         };
     },[]);
-    async function scan(){
+    async function scan(separate=false){
         if(active.current) return;
-        const apple=/iPad|iPhone|iPod/.test(navigator.userAgent) ||
-            (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints>1);
-        const scanner=autoOpen && apple ? openScanner() : null;
+        const scanner=separate && autoOpen && canUsePopup ? openScanner() : null;
         const session={scanner};
         active.current=session;
         const current=()=>active.current===session;
@@ -78,13 +100,31 @@ export default function DirectScanner({onCode,autoOpen}) {
             scanner.popup.addEventListener('pagehide',()=>{if(current()) stop();},{once:true});
         }
         setRunning(true);
-        setHint('PCのQRコードを枠の中央に映してください。');
+        setPending(true);
+        setHint('カメラを起動しています。許可を求められた場合は「許可」を選んでください。');
+        session.timer=setTimeout(()=>{
+            if(current()) setHint('許可画面が出ない場合は「キャンセル」を押して、この画面で再度「カメラで読み取る」を押してください。');
+        },8000);
         try{
             const stream=await (scanner?.popup.navigator||navigator).mediaDevices.getUserMedia({
                 video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false
             });
             if(!current()){stream.getTracks().forEach(t=>t.stop());return;}
+            clearTimeout(session.timer);
             session.stream=stream;
+            // Allow the permission sheet to finish dismissing before starting video.
+            if(!scanner && document.hidden){
+                for(let i=0;i<10 && document.hidden && current();i++)
+                    await new Promise(resolve=>setTimeout(resolve,50));
+                if(!current()) return;
+            }
+            if(!scanner && document.hidden){
+                stop();
+                setHint('画面に戻って「カメラで読み取る」をもう一度押してください。');
+                return;
+            }
+            setPending(false);
+            setHint('PCのQRコードを枠の中央に映してください。');
             const source=scanner?.video||video.current;
             attachStream(source,stream);
             await source.play();
@@ -128,11 +168,15 @@ export default function DirectScanner({onCode,autoOpen}) {
         }catch(error){
             if(!current()) return;
             stop();
-            setHint(error.name==='NotAllowedError'?'カメラの許可を確認するか、写真から読み取ってください。':'カメラを利用できません。写真から読み取ってください。');
+            if(scanner) setCanUsePopup(false);
+            setHint(error.name==='NotAllowedError'?'カメラの利用が許可されませんでした。端末のカメラ権限を確認し、この画面で再試行するか、写真から読み取ってください。':'カメラを起動できません。この画面で再試行するか、写真から読み取ってください。');
         }
     }
     return <>
-        <button type="button" onClick={running?stop:scan}>{running?'カメラを停止':'カメラで読み取る'}</button>
+        <button type="button" onClick={()=>{if(running){stop();setHint('');}else scan();}}>
+            {pending?'キャンセル':running?'カメラを停止':'カメラで読み取る'}
+        </button>
+        {!running && autoOpen && canUsePopup && <button type="button" onClick={()=>scan(true)}>別画面で読み取り自動接続を試す</button>}
         <video ref={video} hidden={!running} muted playsInline autoPlay aria-label="QRコード読み取り"/>
         <p role="status">{hint}</p>
         {!running && <label>写真から読み取る

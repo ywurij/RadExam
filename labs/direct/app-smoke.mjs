@@ -6,6 +6,7 @@ import {signal,addresses} from '../../electron/direct/signal.mjs';
 import pack from '../../electron/direct/compact.cjs';
 const ip=addresses()[0];
 const ipadCamera=process.argv.includes('--ipad-camera');
+const ipadPermission=process.argv.includes('--ipad-permission');
 const largeFile=process.argv.includes('--large-file');
 const pdfFile=process.argv.includes('--pdf-file');
 const pdfUpgrade=process.argv.includes('--pdf-upgrade');
@@ -47,10 +48,18 @@ try{
             });
             await page.addInitScript(()=>{window.radexamDirect={signal:window.bridge};});
         }
-        if(!desktop && ipadCamera){
+        if(!desktop && ipadPermission){
             await page.addInitScript(()=>{
                 Object.defineProperty(navigator,'maxTouchPoints',{value:5});
                 Object.defineProperty(navigator,'userAgent',{value:'Macintosh'});
+                navigator.permissions.query=async()=>Object.assign(new EventTarget(),{state:'prompt'});
+                window.open=url=>{window.attempted=url;return null;};
+            });
+        }else if(!desktop && ipadCamera){
+            await page.addInitScript(()=>{
+                Object.defineProperty(navigator,'maxTouchPoints',{value:5});
+                Object.defineProperty(navigator,'userAgent',{value:'Macintosh'});
+                navigator.permissions.query=async()=>Object.assign(new EventTarget(),{state:'granted'});
                 const open=window.open.bind(window);
                 window.open=(url,target)=>{
                     if(url!=='about:blank'||!navigator.userActivation.isActive) return null;
@@ -284,20 +293,46 @@ try{
             console.log('PASS QR restart before connection');
         }
         const image=await a.locator('svg:has(path)').filter({visible:true}).first().screenshot();
-        if(ipadCamera||process.argv.includes('--camera')){
+        if(ipadCamera||ipadPermission||process.argv.includes('--camera')){
+            if(ipadPermission){
+                await b.evaluate(()=>{
+                    navigator.mediaDevices.getUserMedia=()=>new Promise(resolve=>{window.grant=resolve;});
+                });
+                const start=b.getByText('カメラで読み取る',{exact:true});
+                await start.click();
+                await b.getByText('キャンセル',{exact:true}).waitFor();
+                assert.equal(await b.evaluate(()=>window.attempted),undefined);
+                await b.getByText('キャンセル',{exact:true}).click();
+                await b.evaluate(()=>{
+                    window.grant({getTracks:()=>[{stop:()=>{window.released=true;}}]});
+                });
+                await b.waitForFunction(()=>window.released);
+                await b.evaluate(()=>{
+                    navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('Denied','NotAllowedError');};
+                });
+                await start.click();
+                await b.getByText(/カメラの利用が許可されませんでした/).waitFor();
+                console.log('PASS pending permission cancellation, late stream release and retry after denial');
+            }
             await b.evaluate(async bytes=>{
                 const bitmap=await createImageBitmap(new Blob([Uint8Array.from(bytes)],{type:'image/png'}));
                 const canvas=document.createElement('canvas');
                 canvas.width=canvas.height=bitmap.width;
                 const ctx=canvas.getContext('2d');
                 navigator.mediaDevices.getUserMedia=async()=>{
+                    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+                    document.dispatchEvent(new Event('visibilitychange'));
+                    setTimeout(()=>{
+                        delete document.hidden;
+                        document.dispatchEvent(new Event('visibilitychange'));
+                    },100);
                     const stream=canvas.captureStream(10);
                     window.testStream=stream;
                     setTimeout(()=>ctx.drawImage(bitmap,0,0),200);
                     return stream;
                 };
             },Array.from(image));
-            await b.getByText('カメラで読み取る',{exact:true}).click();
+            await b.getByText(ipadCamera?'別画面で読み取り自動接続を試す':'カメラで読み取る',{exact:true}).click();
             await b.waitForFunction(()=>window.testStream && !window.testStream.active);
             console.log('PASS camera stopped after automatic scan');
         }else await b.locator('input[capture]').setInputFiles({name:'code.png',mimeType:'image/png',buffer:image});

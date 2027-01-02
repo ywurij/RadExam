@@ -16,7 +16,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('message', event => {
     if (event.data === 'release') event.ports[0]?.postMessage({
-        build:VERSION.slice(0,12), notes:'iPadでカメラ起動時にQR読み取り画面を開き、読み取り後にそのままPCへの接続を試します。'
+        build:VERSION.slice(0,12), notes:'カメラの許可を同期画面で確認し、応答がないときはキャンセルして再試行できます。'
     });
     if (event.data === 'activate') event.waitUntil(self.skipWaiting());
 });
