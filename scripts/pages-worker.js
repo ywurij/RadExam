@@ -16,7 +16,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('message', event => {
     if (event.data === 'release') event.ports[0]?.postMessage({
-        build:VERSION.slice(0,12), notes:'QR同期で画像を個別に保存し、読み込みサイズが異なる画像は画像・PDFの再送で確認して復旧できます。'
+        build:VERSION.slice(0,12), notes:'iPadでカメラ起動時にQR読み取り画面を開き、読み取り後にそのままPCへの接続を試します。'
     });
     if (event.data === 'activate') event.waitUntil(self.skipWaiting());
 });

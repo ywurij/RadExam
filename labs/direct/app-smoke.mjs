@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {signal,addresses} from '../../electron/direct/signal.mjs';
 import pack from '../../electron/direct/compact.cjs';
 const ip=addresses()[0];
+const ipadCamera=process.argv.includes('--ipad-camera');
 const largeFile=process.argv.includes('--large-file');
 const pdfFile=process.argv.includes('--pdf-file');
 const pdfUpgrade=process.argv.includes('--pdf-upgrade');
@@ -46,7 +47,29 @@ try{
             });
             await page.addInitScript(()=>{window.radexamDirect={signal:window.bridge};});
         }
-        if(!desktop) await page.addInitScript(()=>{window.open=url=>{window.attempted=url;return null;};});
+        if(!desktop && ipadCamera){
+            await page.addInitScript(()=>{
+                Object.defineProperty(navigator,'maxTouchPoints',{value:5});
+                Object.defineProperty(navigator,'userAgent',{value:'Macintosh'});
+                const open=window.open.bind(window);
+                window.open=(url,target)=>{
+                    if(url!=='about:blank'||!navigator.userActivation.isActive) return null;
+                    const popup=open(url,target);
+                    popup.navigator.mediaDevices.getUserMedia=()=>navigator.mediaDevices.getUserMedia();
+                    window.scannerPopup=popup;
+                    return popup;
+                };
+            });
+            await page.context().route('http://**/reply/**',async route=>{
+                const url=new URL(route.request().url());
+                assert.equal(url.hostname,ip);
+                assert.equal(route.request().headers().referer,undefined);
+                url.hostname='127.0.0.1';
+                const response=await fetch(url);
+                assert.equal(response.status,200);
+                await route.fulfill({contentType:'text/html',body:await response.text()});
+            });
+        }else if(!desktop) await page.addInitScript(()=>{window.open=url=>{window.attempted=url;return null;};});
         if (!desktop && process.argv.includes('--text-share')) {
             await page.addInitScript(()=>{
                 // Mimic Chrome accepting a custom extension at preflight but rejecting it at share time.
@@ -261,7 +284,7 @@ try{
             console.log('PASS QR restart before connection');
         }
         const image=await a.locator('svg:has(path)').filter({visible:true}).first().screenshot();
-        if(process.argv.includes('--camera')){
+        if(ipadCamera||process.argv.includes('--camera')){
             await b.evaluate(async bytes=>{
                 const bitmap=await createImageBitmap(new Blob([Uint8Array.from(bytes)],{type:'image/png'}));
                 const canvas=document.createElement('canvas');
@@ -278,11 +301,16 @@ try{
             await b.waitForFunction(()=>window.testStream && !window.testStream.active);
             console.log('PASS camera stopped after automatic scan');
         }else await b.locator('input[capture]').setInputFiles({name:'code.png',mimeType:'image/png',buffer:image});
-        const address=await b.locator('a').filter({hasText:'接続する（'}).getAttribute('href');
-        assert.equal(await b.evaluate(()=>window.attempted),address);
-        const url=new URL(address);
-        url.hostname='127.0.0.1';
-        assert.equal((await fetch(url)).status,200);
+        if(ipadCamera){
+            await b.waitForFunction(()=>window.scannerPopup?.closed);
+            console.log('PASS camera tap, automatic answer navigation and scanner close');
+        }else{
+            const address=await b.locator('a').filter({hasText:'接続する（'}).getAttribute('href');
+            assert.equal(await b.evaluate(()=>window.attempted),address);
+            const url=new URL(address);
+            url.hostname='127.0.0.1';
+            assert.equal((await fetch(url)).status,200);
+        }
         await a.getByText(/接続先　勉強用タブレット/).waitFor();
         assert.match(await a.locator('select').filter({hasText:'初回・全件'}).inputValue(),/^[0-9a-f-]{36}$/);
         if(process.argv.includes('--large')){

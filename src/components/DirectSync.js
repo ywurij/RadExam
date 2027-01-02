@@ -305,7 +305,7 @@ export default function DirectSync(){
         await rename(id,value);
         setSelf(identity());setKnown(await peers());setNotice('表示名を保存しました。');
     }
-    async function connect(scanned){
+    async function connect(scanned,scanner){
         reset(true);
         if(document.documentElement.dataset.cloudSync) throw Error('クラウド同期の確認が終わってから接続してください。');
         const keys=await signingKeys().catch(()=>null);
@@ -349,6 +349,17 @@ export default function DirectSync(){
             if(link.current!==rtc || !result) return;
             const appleMobile=/iPad|iPhone|iPod/.test(navigator.userAgent) ||
                 (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints>1);
+            if(scanned && tryOpen && scanner){
+                try{
+                    if(!scanner.popup.closed && scanner.popup.document===scanner.doc){
+                        scanner.popup.location.replace(result);
+                        scanner.navigated=true;
+                        setCode(result);
+                        setNotice('接続中です。読み取り画面が残った場合は閉じて戻ってください。');
+                        return;
+                    }
+                }catch{/* Continue with the normal in-page fallback. */}
+            }
             if(scanned && tryOpen && appleMobile){
                 const posted=await postAnswer(result);
                 if(link.current!==rtc || verified.current) return;
@@ -489,7 +500,7 @@ export default function DirectSync(){
                 {isMobileTarget && <label><input type="checkbox" checked={tryOpen} onChange={e=>setTryOpen(e.target.checked)}/>読み取り後に自動接続を試す</label>}
                 <label><input type="checkbox" checked={manual} onChange={e=>setManual(e.target.checked)}/>登録済みでも今回は手動で確認する</label>
             </details>}
-            {!ready && !code && (isMobileTarget ? <DirectScanner onCode={value=>run(()=>connect(value))}/> : <>
+            {!ready && !code && (isMobileTarget ? <DirectScanner autoOpen={tryOpen} onCode={(value,scanner)=>run(()=>connect(value,scanner))}/> : <>
                 <p>複数のIPがある場合は、スマホと同じネットワークのIPを選びます。</p>
                 {addresses.length>0 ? <><select aria-label="PCのIP" value={ip} onChange={e=>setIp(e.target.value)}>
                     {addresses.map(value=><option key={value}>{value}</option>)}
